@@ -230,6 +230,10 @@ def t_blender(a):
         pngs = [os.path.join(TMP, f'bl_{stamp}_{i}.png') for i in range(len(look['times']))]
         req['shots'] = [{'t': float(t), 'png': p} for t, p in zip(look['times'], pngs)]
         req['res'] = look.get('size')
+        if look.get('engine'):
+            req['engine'] = look.get('engine')
+        if look.get('samples') is not None:
+            req['samples'] = int(look.get('samples'))
     r = engine_call(_bl, 'Blender', blender_conn, req)
     info = r.get('info') or {}
     lines = list(r.get('notes') or []) + ([r['text'].rstrip()] if r.get('text') else []) + ([] if r.get('ok') else ['[error]'])

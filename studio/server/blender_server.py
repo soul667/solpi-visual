@@ -75,6 +75,8 @@ def shots(req):
     sh = sc.display.shading
     old = (sc.camera, sc.render.engine, sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage,
            sc.render.filepath, sc.render.film_transparent, sc.frame_current, sh.light, sh.color_type)
+    old_cycles = (sc.cycles.device, sc.cycles.samples, sc.cycles.use_adaptive_sampling,
+                  sc.cycles.adaptive_threshold, sc.cycles.use_denoising, sc.cycles.denoiser)
     settings = sc.render.image_settings
     image_format = (settings.file_format, settings.color_mode, settings.color_depth)
     subframe = sc.frame_subframe
@@ -103,9 +105,38 @@ def shots(req):
             pct = sc.render.resolution_percentage / 100.0
             res = req.get("res") or list(fit(int(sc.render.resolution_x * pct), int(sc.render.resolution_y * pct)))
             cam_label = sc.camera.name
-        sc.render.engine = "BLENDER_WORKBENCH"
-        sh.light = "STUDIO"
-        sh.color_type = "TEXTURE"
+        look_engine = (req.get("engine") or "workbench").lower()
+        if look_engine == "cycles":
+            sc.render.engine = "CYCLES"
+            try:
+                prefs = bpy.context.preferences.addons["cycles"].preferences
+                used_gpu = False
+                for backend in ("OPTIX", "CUDA"):
+                    try:
+                        prefs.compute_device_type = backend
+                        prefs.get_devices()
+                        devs = [d for d in prefs.devices if d.type == backend]
+                        if devs:
+                            for d in prefs.devices:
+                                d.use = (d.type == backend)
+                            sc.cycles.device = "GPU"
+                            used_gpu = True
+                            break
+                    except Exception:
+                        continue
+                if not used_gpu:
+                    sc.cycles.device = "CPU"
+            except Exception:
+                sc.cycles.device = "CPU"
+            sc.cycles.samples = max(4, min(256, int(req.get("samples") or 24)))
+            sc.cycles.use_adaptive_sampling = True
+            sc.cycles.adaptive_threshold = 0.02
+            sc.cycles.use_denoising = True
+            sc.cycles.denoiser = "OPENIMAGEDENOISE"
+        else:
+            sc.render.engine = "BLENDER_WORKBENCH"
+            sh.light = "STUDIO"
+            sh.color_type = "TEXTURE"
         sc.render.film_transparent = False
         sc.render.resolution_x, sc.render.resolution_y = int(res[0]), int(res[1])
         sc.render.resolution_percentage = 100
@@ -138,6 +169,8 @@ def shots(req):
     finally:
         (sc.camera, sc.render.engine, sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage,
          sc.render.filepath, sc.render.film_transparent, fc, sh.light, sh.color_type) = old
+        (sc.cycles.device, sc.cycles.samples, sc.cycles.use_adaptive_sampling,
+         sc.cycles.adaptive_threshold, sc.cycles.use_denoising, sc.cycles.denoiser) = old_cycles
         # Setting the file format can implicitly change the supported channel
         # and depth enums. Restore the format before the other two fields.
         settings.file_format, settings.color_mode, settings.color_depth = image_format

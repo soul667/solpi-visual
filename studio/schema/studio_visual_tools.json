@@ -4,7 +4,7 @@
  "tools": [
   {
    "name": "blender",
-   "description": "Run Python (bpy) in ONE resident Blender 4.5 session that stays loaded between calls, and look at the result in the same call. `file` (a .blend, or a .glb/.gltf imported into an empty scene, path in the workspace) is opened first if it is not the session's file, or re-opened if it changed on disk and the session has no unsaved changes. `code` then runs in the session (bpy is imported; save with bpy.ops.wm.save_as_mainfile / export with bpy.ops.export_scene.gltf when you want files on disk). With look={\"times\": [seconds, ...], \"camera\": ..., \"size\": [w, h]} the same call renders the scene at those times and returns ONE time-labelled image, rendered with Workbench (studio light, texture colours). camera is the name of a camera object in the scene (time t s = frame_start + t x scene fps; omitted = the scene camera) or the workspace path of a camera_path.json (pose at t = its nearest frame). size defaults to the scene or camera_path resolution scaled to at most 960 px. Printed output, errors, the open file, its unsaved state and the scene's cameras return as text.",
+   "description": "Run Python (bpy) in ONE resident Blender 4.5 session that stays loaded between calls, and look at the result in the same call. `file` (a .blend, or a .glb/.gltf imported into an empty scene, path in the workspace) is opened first if it is not the session's file, or re-opened if it changed on disk and the session has no unsaved changes. `code` then runs in the session (bpy is imported; save with bpy.ops.wm.save_as_mainfile / export with bpy.ops.export_scene.gltf when you want files on disk). With look={\"times\": [seconds, ...], \"camera\": ..., \"size\": [w, h]} the same call renders the scene at those times and returns ONE time-labelled image, rendered with Workbench by default (~1s) or Cycles GPU OptiX+OIDN when look.engine='cycles' (look.samples defaults to 24). camera is the name of a camera object in the scene (time t s = frame_start + t x scene fps; omitted = the scene camera) or the workspace path of a camera_path.json (pose at t = its nearest frame). size defaults to the scene or camera_path resolution scaled to at most 960 px. Printed output, errors, the open file, its unsaved state and the scene's cameras return as text.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -50,6 +50,20 @@
         "minItems": 2,
         "maxItems": 2,
         "description": "[width, height] in pixels."
+       },
+       "engine": {
+        "type": "string",
+        "enum": [
+         "workbench",
+         "cycles"
+        ],
+        "description": "Preview render engine: 'workbench' (default, ~1s geometry check) or 'cycles' (GPU OptiX/CUDA + OpenImageDenoise real lighting/reflections)."
+       },
+       "samples": {
+        "type": "integer",
+        "minimum": 4,
+        "maximum": 256,
+        "description": "Cycles sample count when engine='cycles' (default 24 for fast preview, 64-96 for final quality)."
        }
       },
       "required": [
