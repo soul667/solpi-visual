@@ -1,36 +1,55 @@
-# solpi-visual (v2 for Pi 1.12+)
+# solpi-visual v2 + Full SoL-Studio
 
-Standalone visual scene-reconstruction extension for [Pi](https://github.com/earendil-works/pi) (`>= 1.8.0`, verified on **Pi 1.12.0**), upgraded from [NVlabs/SoL-Pi `examples/solpi-visual`](https://github.com/NVlabs/SoL-Pi/tree/main/examples/solpi-visual).
+Unified 3D visual reconstruction & resident-engine harness fusing **[NVlabs SoL-Studio](https://github.com/NVlabs/SoL-Pi/tree/main/src/studio)** (resident Blender / MuJoCo / Chromium MCP server + 26 linked workflows) with **`solpi-visual` v2** (Pi 1.12+ native extension, `magnify-v2`, and `visual_prescreen`).
 
-## What's New in v2
+Works across **Pi 1.12+**, **Claude Code**, **Codex CLI**, and **OpenCode** (via standard stdio MCP).
 
-- **Standalone Pi Package**: install directly via `pi install https://github.com/soul667/solpi-visual --approve` without cloning the full `SoL-Pi` monorepo.
-- **Pi 1.11 / 1.12 Native Integration**:
-  - First-class `outputSchema` + `structuredContent` on tools for Pi `codemode` (`api()` discovery & typed script chaining).
-  - Opt-in `visual_prescreen` tool powered by Pi 1.11+'s native image decision/classifier models (`ctx.modelRegistry.classify()`, e.g. Cloudflare `@cf/cloudflare/clef-2`, OpenAI/Copilot classifiers, or custom `"type": "classifier"` entries in `models.json`) with exact usage rolled into Pi's session ledger via `pi.appendUsage()`.
-  - Clean multi-session config refresh on `session_start` without mutating mid-session system prompts (keeps prompt prefix cache intact).
-  - Project-over-global config resolution: `<cwd>/.pi/solpi-visual.json` (when trusted) → `~/.pi/agent/solpi-visual.json` (via `getAgentDir()`), 100% backward compatible with `version: 1` configs.
-- **Upgraded Deterministic `magnify` (`magnify-v2`)**:
-  - Input support for **PNG, JPEG, and WebP** (with EXIF auto-orientation).
-  - `bboxMode`: `"pixel"` (default) or `"normalized"` (`[0..1]` coordinates to avoid VLM pixel-offset errors).
-  - `format`: `"png"` (default), `"jpeg"`, or `"webp"` (`quality` 1–100) to keep crops compact.
-  - `compareMode`: `"separate"` (default), `"side_by_side"` (single composite render-vs-reference image), or `"diff_heatmap"` (side-by-side + deterministic pixel difference heatmap with `mae_norm` and `psnr_db` metrics — zero model cost).
+## What's Inside
 
-## Install
+1. **Full SoL-Studio (`studio/`)**:
+   - Resident **Blender** (`blender -b --factory-startup`), **Headless Chromium/WebGL**, and **MuJoCo** engines kept warm between tool calls.
+   - All 26 upstream SoL-Studio workflow profiles (`core`, `w01`–`w20`, `w10-code`, `pcbfix`, `workbook`, `delivery`) plus Claude Code & Codex plugin manifests (`.claude-plugin/`, `.agents/plugins/`).
+   - **New fused `visual` MCP profile (`solstudio visual`)**: exposes `blender`, `web`, `mujoco`, **and** `magnify` (`magnify-v2`) in one MCP server. Every `blender` look automatically saves `.studio/last_blender_look.png` so the agent can immediately inspect local discrepancies with `magnify` (`side_by_side` or `diff_heatmap`) without re-rendering.
+   - `studio/install.sh` auto-provisions Python 3.12 via `uv` when system `python3 < 3.12`, and `browser_server.cjs` auto-detects system Chrome/Chromium when `SKIP_BROWSER=1` is used.
 
-Requirements: **Node.js >= 22.19**, **Pi >= 1.8.0** (recommended **1.12.0+**), and **Python 3.10+ with Pillow** (`python3 -m pip install Pillow`).
+2. **`solpi-visual` v2 Pi Extension (`src/`)**:
+   - **`localEditScope`**, **`magnify` (`magnify-v2`)**, **`awaitRender`**: all 3 original visual reconstruction insights, with `magnify-v2` upgraded to support PNG/JPEG/WebP, `normalized` `[0..1]` bounding boxes, `side_by_side`, and `diff_heatmap` (with `MAE`/`PSNR`).
+   - **`studio: true` bridge**: automatically mounts SoL-Studio's resident engine bridge inside Pi (no extra `--extension` flags; deduplicates `magnify` cleanly so Pi keeps typed `outputSchema` for `codemode`).
+   - **`visualPrescreen: true` (Pi 1.11+ native classifier)**: calls `ctx.modelRegistry.classify()` (e.g. `@cf/cloudflare/clef-2`, OpenAI/Copilot decision models, or `"type": "classifier"` entries in `models.json`) and rolls exact usage into Pi's ledger via `pi.appendUsage()`.
+
+---
+
+## Quick Start
+
+### 1. Install SoL-Studio runtime (`~/.local/bin/solstudio`)
+
+Requires Node.js >= 22.19 and Python 3.12+ (or `uv` on PATH, which automatically creates a Python 3.12 venv).
 
 ```bash
-# Upgrade Pi to latest (1.12.0+)
-npm install --global --ignore-scripts @earendil-works/pi-coding-agent@latest
+git clone https://github.com/soul667/solpi-visual.git
+cd solpi-visual/studio
 
-# Install solpi-visual as a standalone Pi package
+# Use existing system Chrome/Chromium (fast, no 200 MB Chromium download):
+SKIP_BROWSER=1 ./install.sh
+
+# Or download Playwright's bundled Chromium:
+./install.sh
+```
+
+Verify the MCP server & resident browser end-to-end (no API key needed):
+
+```bash
+studio/.venv/bin/python studio/tests/check_connection.py
+```
+
+### 2. Use in Pi 1.12+
+
+```bash
+npm install --global --ignore-scripts @earendil-works/pi-coding-agent@latest
 pi install https://github.com/soul667/solpi-visual --approve
 ```
 
-## Configuration
-
-Create `.pi/solpi-visual.json` in your 3D scene workspace (or `~/.pi/agent/solpi-visual.json` for global defaults):
+Create `.pi/solpi-visual.json` in your 3D project (or `~/.pi/agent/solpi-visual.json` for global defaults):
 
 ```json
 {
@@ -38,56 +57,73 @@ Create `.pi/solpi-visual.json` in your 3D scene workspace (or `~/.pi/agent/solpi
   "localEditScope": true,
   "magnify": true,
   "awaitRender": true,
+  "studio": true,
+  "studioProfile": "core",
   "visualPrescreen": false,
   "defaultImageFormat": "png",
   "defaultMaxSide": 1024
 }
 ```
 
-Validate your config before running:
+Validate config before running:
 
 ```bash
 node scripts/check-solpi-visual-config.mjs --config .pi/solpi-visual.json --require-core-enabled
 ```
 
-### Options
+### 3. Use in Claude Code / Codex CLI / OpenCode
+
+**Fused MCP server (`blender` + `web` + `mujoco` + `magnify` v2):**
+
+```bash
+# Claude Code
+claude mcp add --transport stdio --scope local solstudio -- solstudio visual --workspace "$PWD"
+
+# Codex CLI
+codex mcp add solstudio -- solstudio visual --workspace "$PWD"
+```
+
+**Or install the SoL-Studio plugin marketplace directly:**
+
+```bash
+# Claude Code
+claude plugin marketplace add soul667/solpi-visual
+claude plugin install sol-studio@sol-studio-marketplace
+
+# Codex CLI
+codex plugin marketplace add soul667/solpi-visual
+codex plugin add sol-studio@sol-studio-marketplace
+```
+
+---
+
+## Configuration Keys (`solpi-visual.json`)
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `version` | `1 \| 2` | `2` | Schema version (`1` is accepted for backward compatibility with NVlabs/SoL-Pi). |
-| `localEditScope` | `boolean` | `false` | Focus each editing pass on one concrete visual discrepancy without breaking supported scene parts. |
-| `magnify` | `boolean` | `false` | Register the deterministic `magnify` crop & comparison tool. |
-| `awaitRender` | `boolean` | `false` | Await foreground render/build commands when no independent work exists, avoiding polling-only turns. |
+| `version` | `1 \| 2` | `2` | Schema version (`1` remains backward compatible with NVlabs/SoL-Pi). |
+| `localEditScope` | `boolean` | `false` | Focus each edit on one concrete visual discrepancy without breaking supported scene parts. |
+| `magnify` | `boolean` | `false` | Register deterministic `magnify` (`magnify-v2`) with `outputSchema` for Pi `codemode`. |
+| `awaitRender` | `boolean` | `false` | Await foreground render/build commands instead of polling-only turns. |
+| `studio` | `boolean` | `false` | Mount the embedded SoL-Studio resident-engine bridge (`blender`, `web`, `mujoco`, or linked workflow). |
+| `studioProfile` | `"core" \| "visual" \| "w17" \| "w10-code"` | `"core"` | SoL-Studio profile to mount in Pi (`core` pairs cleanly with native `magnify: true`). |
 | `visualPrescreen` | `boolean` | `false` | Register `visual_prescreen` using Pi 1.11+ `ctx.modelRegistry.classify()` + `pi.appendUsage()`. |
-| `visualPrescreenProvider` | `string` | auto | Optional classifier provider ID (e.g. `"cloudflare-workers-ai"`, `"openai"`). |
-| `visualPrescreenModel` | `string` | auto | Optional classifier model ID (e.g. `"@cf/cloudflare/clef-2"`). |
+| `visualPrescreenProvider` | `string` | auto | Optional classifier provider ID. |
+| `visualPrescreenModel` | `string` | auto | Optional classifier model ID. |
 | `defaultImageFormat` | `"png" \| "jpeg" \| "webp"` | `"png"` | Default encoding for `magnify` outputs. |
 | `defaultMaxSide` | `integer` (64–4096) | `1024` | Default max output edge in pixels. |
 
-### Tool Examples
-
-**Normalized-coordinate side-by-side + diff heatmap:**
-
-```json
-{
-  "image": "renders/front.png",
-  "bbox": [0.2, 0.3, 0.6, 0.8],
-  "bboxMode": "normalized",
-  "reference": "refs/front.jpg",
-  "referenceBbox": [0.2, 0.3, 0.6, 0.8],
-  "compareMode": "diff_heatmap",
-  "format": "webp",
-  "scale": 2
-}
-```
-
-## Development & Tests
+## Tests
 
 ```bash
+# TypeScript + magnify-v2 + Pi 1.12 controller tests
 npm install --ignore-scripts --legacy-peer-deps
 npm run check
+
+# SoL-Studio live MCP tests (core + fused visual profile)
+studio/.venv/bin/python studio/tests/check_connection.py
 ```
 
 ## Attribution
 
-Based on NVIDIA's MIT-licensed [NVlabs/SoL-Pi `examples/solpi-visual`](https://github.com/NVlabs/SoL-Pi).
+Fuses NVIDIA's MIT-licensed [NVlabs/SoL-Pi](https://github.com/NVlabs/SoL-Pi) (`src/studio` commit `9f54964` + `examples/solpi-visual`) with Pi 1.12+ upgrades and `magnify-v2`.

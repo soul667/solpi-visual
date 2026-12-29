@@ -12,9 +12,12 @@ const ALLOWED_KEYS = new Set([
   "visualPrescreenModel",
   "defaultImageFormat",
   "defaultMaxSide",
+  "studio",
+  "studioProfile",
 ]);
-const BOOL_KEYS = ["localEditScope", "magnify", "awaitRender", "visualPrescreen"];
+const BOOL_KEYS = ["localEditScope", "magnify", "awaitRender", "visualPrescreen", "studio"];
 const FORMATS = new Set(["png", "jpeg", "webp"]);
+const STUDIO_PROFILES = new Set(["core", "visual", "w17", "w10-code"]);
 
 const args = process.argv.slice(2);
 let configPath = ".pi/solpi-visual.json";
@@ -52,6 +55,9 @@ try {
   if (raw.defaultImageFormat !== undefined && !FORMATS.has(raw.defaultImageFormat)) {
     throw new Error("defaultImageFormat must be png, jpeg, or webp");
   }
+  if (raw.studioProfile !== undefined && !STUDIO_PROFILES.has(raw.studioProfile)) {
+    throw new Error("studioProfile must be core, visual, w17, or w10-code");
+  }
   if (
     raw.defaultMaxSide !== undefined &&
     (!Number.isInteger(raw.defaultMaxSide) || raw.defaultMaxSide < 64 || raw.defaultMaxSide > 4096)
@@ -68,6 +74,8 @@ try {
       config: resolved,
       version: raw.version,
       core_enabled: coreEnabled,
+      studio: Boolean(raw.studio),
+      studio_profile: raw.studioProfile ?? "core",
       visual_prescreen: Boolean(raw.visualPrescreen),
     }),
   );

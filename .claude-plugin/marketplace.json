@@ -1,0 +1,13 @@
+{
+  "name": "sol-studio-marketplace",
+  "description": "Install the fused SoL-Studio + solpi-visual v2 plugin.",
+  "owner": {
+    "name": "soul667 (upstream: NVIDIA NVlabs/SoL-Pi)"
+  },
+  "plugins": [
+    {
+      "name": "sol-studio",
+      "source": "./studio/plugin"
+    }
+  ]
+}

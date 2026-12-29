@@ -34,3 +34,9 @@ export const VISUAL_PRESCREEN_POLICY =
   "When checking routine intermediate renders or multi-view batches for coarse pass/fail defects (missing geometry, major alignment shift, severe lighting/clipping failure), " +
   "you may call visual_prescreen first to triage with a low-cost image decision model before pulling full high-resolution renders into the main context. " +
   "Always inspect the actual render or magnify crop yourself before declaring final visual sign-off or diagnosing subtle geometry errors.";
+
+export const STUDIO_BRIDGE_POLICY =
+  "SoL-Studio resident engines:\n" +
+  "Resident engine tools (blender, web, mujoco, or linked chain_start/look workflows) keep scene state loaded between calls and return previews in the same tool call. " +
+  "Combine your scene edit and preview look in one resident tool call instead of spawning separate shell renders and file reads. " +
+  "When inspecting subtle local discrepancies after a blender look, pass .studio/last_blender_look.png into magnify (with compareMode='side_by_side' or 'diff_heatmap' against a reference image) rather than re-rendering the whole scene.";

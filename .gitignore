@@ -1,5 +1,8 @@
 node_modules/
+studio/node_modules/
+studio/.venv/
 .pi/
+.studio/
 *.tgz
 .DS_Store
 __pycache__/

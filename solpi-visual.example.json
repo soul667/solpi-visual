@@ -3,6 +3,8 @@
   "localEditScope": true,
   "magnify": true,
   "awaitRender": true,
+  "studio": true,
+  "studioProfile": "core",
   "visualPrescreen": false,
   "defaultImageFormat": "png",
   "defaultMaxSide": 1024

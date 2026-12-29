@@ -12,6 +12,7 @@ import {
   AWAIT_RENDER_POLICY,
   LOCAL_EDIT_SCOPE,
   MAGNIFY_POLICY,
+  STUDIO_BRIDGE_POLICY,
   VISUAL_PRESCREEN_POLICY,
 } from "./policies.ts";
 
@@ -88,6 +89,7 @@ export function scenePolicy(config: SceneConfig): string {
     config.magnify ? MAGNIFY_POLICY : "",
     config.awaitRender ? AWAIT_RENDER_POLICY : "",
     config.visualPrescreen ? VISUAL_PRESCREEN_POLICY : "",
+    config.studio ? STUDIO_BRIDGE_POLICY : "",
   ]
     .filter(Boolean)
     .join("\n\n");

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { CONFIG_DIR_NAME, getAgentDir } from "@earendil-works/pi-coding-agent";
 
 export type ImageOutputFormat = "png" | "jpeg" | "webp";
+export type StudioProfile = "core" | "visual" | "w17" | "w10-code";
 
 export interface SceneConfig {
   readonly version: 1 | 2;
@@ -14,6 +15,8 @@ export interface SceneConfig {
   readonly visualPrescreenModel?: string;
   readonly defaultImageFormat: ImageOutputFormat;
   readonly defaultMaxSide: number;
+  readonly studio: boolean;
+  readonly studioProfile: StudioProfile;
 }
 
 export const DEFAULT_CONFIG: SceneConfig = Object.freeze({
@@ -24,9 +27,11 @@ export const DEFAULT_CONFIG: SceneConfig = Object.freeze({
   visualPrescreen: false,
   defaultImageFormat: "png",
   defaultMaxSide: 1024,
+  studio: false,
+  studioProfile: "core",
 });
 
-const BOOLEAN_FLAGS = ["localEditScope", "magnify", "awaitRender", "visualPrescreen"] as const;
+const BOOLEAN_FLAGS = ["localEditScope", "magnify", "awaitRender", "visualPrescreen", "studio"] as const;
 const STRING_FIELDS = ["visualPrescreenProvider", "visualPrescreenModel"] as const;
 const ALLOWED_KEYS = new Set<string>([
   "version",
@@ -34,8 +39,10 @@ const ALLOWED_KEYS = new Set<string>([
   ...STRING_FIELDS,
   "defaultImageFormat",
   "defaultMaxSide",
+  "studioProfile",
 ]);
 const ALLOWED_FORMATS = new Set<ImageOutputFormat>(["png", "jpeg", "webp"]);
+const ALLOWED_STUDIO_PROFILES = new Set<StudioProfile>(["core", "visual", "w17", "w10-code"]);
 
 export function parseSceneConfig(raw: unknown, sourceLabel: string): SceneConfig {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
@@ -51,16 +58,12 @@ export function parseSceneConfig(raw: unknown, sourceLabel: string): SceneConfig
     }
   }
 
-  let localEditScope = DEFAULT_CONFIG.localEditScope;
-  let magnify = DEFAULT_CONFIG.magnify;
-  let awaitRender = DEFAULT_CONFIG.awaitRender;
-  let visualPrescreen = DEFAULT_CONFIG.visualPrescreen;
-
   const boolValues: Record<(typeof BOOLEAN_FLAGS)[number], boolean> = {
-    localEditScope,
-    magnify,
-    awaitRender,
-    visualPrescreen,
+    localEditScope: DEFAULT_CONFIG.localEditScope,
+    magnify: DEFAULT_CONFIG.magnify,
+    awaitRender: DEFAULT_CONFIG.awaitRender,
+    visualPrescreen: DEFAULT_CONFIG.visualPrescreen,
+    studio: DEFAULT_CONFIG.studio,
   };
   for (const key of BOOLEAN_FLAGS) {
     if (obj[key] === undefined) continue;
@@ -97,6 +100,14 @@ export function parseSceneConfig(raw: unknown, sourceLabel: string): SceneConfig
     defaultMaxSide = obj.defaultMaxSide;
   }
 
+  let studioProfile: StudioProfile = DEFAULT_CONFIG.studioProfile;
+  if (obj.studioProfile !== undefined) {
+    if (typeof obj.studioProfile !== "string" || !ALLOWED_STUDIO_PROFILES.has(obj.studioProfile as StudioProfile)) {
+      throw new Error(`${sourceLabel}: studioProfile must be one of core, visual, w17, w10-code`);
+    }
+    studioProfile = obj.studioProfile as StudioProfile;
+  }
+
   return Object.freeze({
     version: obj.version,
     localEditScope: boolValues.localEditScope,
@@ -107,6 +118,8 @@ export function parseSceneConfig(raw: unknown, sourceLabel: string): SceneConfig
     ...(visualPrescreenModel ? { visualPrescreenModel } : {}),
     defaultImageFormat,
     defaultMaxSide,
+    studio: boolValues.studio,
+    studioProfile,
   });
 }
 

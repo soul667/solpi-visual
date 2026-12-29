@@ -58,6 +58,8 @@ describe("solpi-visual config", () => {
       {
         version: 2,
         magnify: true,
+        studio: true,
+        studioProfile: "visual",
         visualPrescreen: true,
         visualPrescreenProvider: "cloudflare-workers-ai",
         visualPrescreenModel: "@cf/cloudflare/clef-2",
@@ -66,10 +68,13 @@ describe("solpi-visual config", () => {
       },
       "v2.json",
     );
+    expect(v2.studio).toBe(true);
+    expect(v2.studioProfile).toBe("visual");
     expect(v2.visualPrescreen).toBe(true);
     expect(v2.defaultImageFormat).toBe("webp");
     expect(v2.defaultMaxSide).toBe(768);
 
+    expect(() => parseSceneConfig({ version: 2, studioProfile: "invalid" }, "bad.json")).toThrow(/studioProfile/);
     expect(() => parseSceneConfig({ version: 2, unknownKey: true }, "bad.json")).toThrow(/unknown key/);
     expect(() => parseSceneConfig({ version: 3 }, "bad.json")).toThrow(/version must be 1 or 2/);
   });
