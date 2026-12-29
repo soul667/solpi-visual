@@ -115,6 +115,15 @@ const server = http.createServer((req, res) => {
   const page = await ctx.newPage();
   page.on("console", (m) => { if (!/GL Driver Message|GPU stall due to ReadPixels/.test(m.text())) buf.console.push(`${m.type()}: ${m.text()}`.slice(0, 300)); });
   page.on("pageerror", (e) => buf.errors.push(String(e).slice(0, 300)));
+  if (useGpu) {
+    // Pre-warm headless GPU WebGL2 driver on about:blank so the first real scene load does not lose PMREM/IBL context.
+    try {
+      await page.evaluate(() => {
+        const gl = document.createElement("canvas").getContext("webgl2");
+        if (gl) gl.getParameter(gl.RENDERER);
+      });
+    } catch {}
+  }
   let n = 0;
   process.stdout.write(JSON.stringify({ ready: true, base, browser: browser.version() }) + "\n");
   const rl = readline.createInterface({ input: process.stdin });

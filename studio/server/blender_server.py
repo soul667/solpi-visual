@@ -19,7 +19,7 @@ import traceback
 from multiprocessing.connection import Listener
 
 import bpy
-from mathutils import Quaternion, Vector
+from mathutils import Matrix, Quaternion, Vector
 
 args = sys.argv[sys.argv.index("--") + 1:]
 addr_file, key = args[0], bytes.fromhex(args[1])
@@ -70,17 +70,37 @@ def fit(w, h, cap=DEFAULT_MAX):
     return max(16, int(round(w * s))), max(16, int(round(h * s)))
 
 
+def _detect_exposure_animation(sc):
+    """Return True if scene animation curves keyframe view_settings.exposure (per-view exposure cheating check)."""
+    anim = sc.animation_data
+    if not anim or not anim.action:
+        return False
+    # Blender 4.x uses action.fcurves; Blender 5.x layered actions expose layers/strips/channelbags
+    fcurves = list(getattr(anim.action, "fcurves", []) or [])
+    for layer in getattr(anim.action, "layers", []) or []:
+        for strip in getattr(layer, "strips", []) or []:
+            for bag in getattr(strip, "channelbags", []) or []:
+                fcurves.extend(getattr(bag, "fcurves", []) or [])
+    for fc in fcurves:
+        dp = getattr(fc, "data_path", "") or ""
+        if "exposure" in dp:
+            return True
+    return False
+
+
 def shots(req):
     sc = bpy.context.scene
     sh = sc.display.shading
     old = (sc.camera, sc.render.engine, sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage,
-           sc.render.filepath, sc.render.film_transparent, sc.frame_current, sh.light, sh.color_type)
+           sc.render.filepath, sc.render.film_transparent, sc.frame_current, sh.light, sh.color_type,
+           sc.render.use_persistent_data)
     old_cycles = (sc.cycles.device, sc.cycles.samples, sc.cycles.use_adaptive_sampling,
                   sc.cycles.adaptive_threshold, sc.cycles.use_denoising, sc.cycles.denoiser)
     settings = sc.render.image_settings
     image_format = (settings.file_format, settings.color_mode, settings.color_depth)
     subframe = sc.frame_subframe
     tmp_world = tmp_cam = None
+    cp = None
     info = {}
     try:
         if req.get("camera_path"):
@@ -133,6 +153,7 @@ def shots(req):
             sc.cycles.adaptive_threshold = 0.02
             sc.cycles.use_denoising = True
             sc.cycles.denoiser = "OPENIMAGEDENOISE"
+            sc.render.use_persistent_data = len(req["shots"]) > 1
         else:
             sc.render.engine = "BLENDER_WORKBENCH"
             sh.light = "STUDIO"
@@ -150,11 +171,23 @@ def shots(req):
             t = float(s["t"])
             if tmp_cam is not None:
                 f = min(frames, key=lambda x: abs(x["t"] - t))
-                tmp_cam.location = Vector(f["position"])
-                tmp_cam.rotation_mode = "QUATERNION"
-                tmp_cam.rotation_quaternion = Quaternion(f["quaternion_wxyz"])
-                tmp_cam.data.sensor_fit = "VERTICAL"
-                tmp_cam.data.angle_y = math.radians(float(f.get("fov_y_deg", 50.0)))
+                if f.get("matrix_4x4"):
+                    tmp_cam.matrix_world = Matrix(f["matrix_4x4"])
+                else:
+                    tmp_cam.location = Vector(f["position"])
+                    tmp_cam.rotation_mode = "QUATERNION"
+                    tmp_cam.rotation_quaternion = Quaternion(f["quaternion_wxyz"])
+                fx = f.get("fx") or (cp.get("fx") if cp else None)
+                cp_w = float((cp.get("width") if cp else None) or res[0])
+                if fx:
+                    tmp_cam.data.sensor_fit = "HORIZONTAL"
+                    tmp_cam.data.sensor_width = 36.0
+                    tmp_cam.data.lens = 36.0 * float(fx) / cp_w
+                else:
+                    tmp_cam.data.sensor_fit = "VERTICAL"
+                    tmp_cam.data.angle_y = math.radians(float(f.get("fov_y_deg", 50.0)))
+                tmp_cam.data.clip_start = 0.02
+                tmp_cam.data.clip_end = 250.0
                 bpy.context.view_layer.update()
                 used.append(f["t"])
             else:
@@ -163,12 +196,25 @@ def shots(req):
                 used.append(round(fr, 3))
             sc.render.filepath = s["png"]
             bpy.ops.render.render(write_still=True)
-        info = {"camera": cam_label, "resolution": [sc.render.resolution_x, sc.render.resolution_y],
-                "frames": ({"camera_path_t_used": used} if tmp_cam is not None else {"scene_frames": used, "fps": fps})}
+        exp_anim = _detect_exposure_animation(sc)
+        info = {
+            "camera": cam_label,
+            "resolution": [sc.render.resolution_x, sc.render.resolution_y],
+            "engine": look_engine,
+            "frames": ({"camera_path_t_used": used} if tmp_cam is not None else {"scene_frames": used, "fps": fps}),
+            "exposure_audit": {
+                "exposure_ev": round(float(sc.view_settings.exposure), 4),
+                "view_transform": sc.view_settings.view_transform,
+                "look": sc.view_settings.look,
+                "exposure_animated": exp_anim,
+                "status": "ANIMATED_WARNING" if exp_anim else "fixed_global",
+            },
+        }
         return info
     finally:
         (sc.camera, sc.render.engine, sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage,
-         sc.render.filepath, sc.render.film_transparent, fc, sh.light, sh.color_type) = old
+         sc.render.filepath, sc.render.film_transparent, fc, sh.light, sh.color_type,
+         sc.render.use_persistent_data) = old
         (sc.cycles.device, sc.cycles.samples, sc.cycles.use_adaptive_sampling,
          sc.cycles.adaptive_threshold, sc.cycles.use_denoising, sc.cycles.denoiser) = old_cycles
         # Setting the file format can implicitly change the supported channel

@@ -9,7 +9,8 @@ Works across **Pi 1.12+**, **Claude Code**, **Codex CLI**, and **OpenCode** (via
 1. **Full SoL-Studio (`studio/`)**:
    - Resident **Blender** (`blender -b --factory-startup`), **Headless Chromium/WebGL**, and **MuJoCo** engines kept warm between tool calls.
    - All 26 upstream SoL-Studio workflow profiles (`core`, `w01`–`w20`, `w10-code`, `pcbfix`, `workbook`, `delivery`) plus Claude Code & Codex plugin manifests (`.claude-plugin/`, `.agents/plugins/`).
-   - **New fused `visual` MCP profile (`solstudio visual`)**: exposes `blender`, **`three`**, `web`, `mujoco`, **and** `magnify` (`magnify-v2`) in one MCP server.
+   - **Fused `visual` MCP profile (`solstudio visual`, v2.4.0)**: exposes **`visual_audit`**, `blender` (Workbench + Cycles OptiX/OIDN preview), `magnify` (`magnify-v2`), `three`, `web`, and `mujoco` in one MCP server — available identically in Codex CLI, Claude Code, OpenCode, Antigravity, and Pi 1.12+.
+     - **`visual_audit` (Action-Fused 1-call audit)**: optionally runs a `bpy` edit, batch-renders calibrated views from `camera_path.json` in the warm resident Blender daemon (Cycles OptiX+OIDN with persistent BVH data, exact `matrix_4x4`/`fx` calibration), computes per-view & mean `PSNR / gain-norm PSNR / SSIM / MAE / Δluma / Δrgb`, audits exposure integrity (flags animated per-view exposure keyframes; enforces single fixed global exposure), and automatically returns a paired `[Render | Real Ref]` overview strip + top-K worst-MAE `[Render | Ref | |Diff| ×3 Heatmap]` hotspot cards in ONE call (also supports `mode="existing"` for pre-rendered folders).
      - **`three`** supports three modes:
        1. `script` + `cam`: runs `tkit check` (ThreeKnife Z-up metric Three.js + BVH spatial/grounding gates + warm RTX GPU daemon) and returns `check_report.json` summary + `board.jpg`/`render.png`.
        2. `glb`: instant multi-angle orbit preview of any `.glb`/`.gltf` via built-in offline Three.js 0.180 viewer.
@@ -79,7 +80,7 @@ node scripts/check-solpi-visual-config.mjs --config .pi/solpi-visual.json --requ
 
 ### 3. Use in Claude Code / Codex CLI / OpenCode
 
-**Fused MCP server (`blender` + `three` + `web` + `mujoco` + `magnify` v2):**
+**Fused MCP server (`visual_audit` + `blender` + `magnify` v2 + `three` + `web` + `mujoco`):**
 
 ```bash
 # Claude Code

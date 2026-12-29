@@ -1,6 +1,6 @@
 {
  "server": "sol-studio",
- "version": "1.1.0",
+ "version": "1.2.0",
  "tools": [
   {
    "name": "blender",
@@ -448,6 +448,147 @@
       "description": "Optional JS expression evaluated before capture in `html` mode."
      }
     },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "visual_audit",
+   "description": "Action-fused multi-view visual audit in ONE call: optionally edits/opens the scene in the resident Blender session, batch-renders the calibrated evaluation views (using Cycles OptiX+OIDN with persistent BVH data by default, or Workbench), computes exact per-view and mean PSNR / gain-normalized PSNR / SSIM / MAE / delta_luma / delta_rgb against the paired reference photographs in camera_path.json, audits exposure integrity (warns if per-view exposure animation keyframes are present; enforce a single fixed global exposure), and automatically crops & returns the top-K highest-MAE spatial regions as [Render | Real Ref | |Diff| x3 Heatmap] diagnostic cards alongside a paired overview strip. Also supports mode='existing' to audit already-rendered PNG/JPEG/WebP files without re-rendering.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "camera_path": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Workspace path to camera_path.json containing frames ([{t, position, quaternion_wxyz, matrix_4x4?, fov_y_deg, image, orig_name?}]) and optional eval_views."
+     },
+     "times": {
+      "type": [
+       "array",
+       "null"
+      ],
+      "items": {
+       "type": "number",
+       "minimum": 0
+      },
+      "minItems": 1,
+      "maxItems": 12,
+      "description": "Optional list of frame t values to audit; defaults to camera_path.eval_views or up to 6 evenly spaced frames."
+     },
+     "mode": {
+      "type": "string",
+      "enum": [
+       "blender",
+       "existing"
+      ],
+      "description": "'blender' (default): render via the resident Blender daemon then audit; 'existing': audit pre-rendered images on disk."
+     },
+     "file": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Optional workspace path to a .blend/.glb to open in resident Blender first (mode='blender')."
+     },
+     "code": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Optional Python (bpy) code to run in resident Blender immediately before rendering the audit views (mode='blender')."
+     },
+     "engine": {
+      "type": "string",
+      "enum": [
+       "cycles",
+       "workbench"
+      ],
+      "description": "Render engine when mode='blender': 'cycles' (default, GPU OptiX/CUDA + OIDN + persistent data) or 'workbench'."
+     },
+     "samples": {
+      "type": "integer",
+      "minimum": 4,
+      "maximum": 256,
+      "description": "Cycles sample count when mode='blender' and engine='cycles' (default 24 for fast iteration, 64-96 for final sign-off)."
+     },
+     "size": {
+      "type": [
+       "array",
+       "null"
+      ],
+      "items": {
+       "type": "integer",
+       "minimum": 16,
+       "maximum": 1920
+      },
+      "minItems": 2,
+      "maxItems": 2,
+      "description": "Render [width, height] when mode='blender' (defaults to camera_path width x height)."
+     },
+     "save_renders_dir": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Optional workspace directory to save rendered view_XX.png files directly (e.g. 'outputs/renders') when mode='blender'."
+     },
+     "renders_dir": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Workspace directory containing pre-rendered view_XX.png files when mode='existing' (default 'outputs/renders')."
+     },
+     "render_paths": {
+      "type": [
+       "object",
+       "null"
+      ],
+      "additionalProperties": {
+       "type": "string"
+      },
+      "description": "Optional map from frame t (e.g. '0' or '00') to workspace render path when mode='existing'."
+     },
+     "top_hotspots": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4,
+      "description": "Number of highest-MAE regional diff_heatmap cards to generate and return in the same call (default 2)."
+     },
+     "grid": {
+      "type": "array",
+      "items": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 8
+      },
+      "minItems": 2,
+      "maxItems": 2,
+      "description": "[cols, rows] spatial grid used to locate worst-MAE hotspots (default [4, 3])."
+     },
+     "include_overview": {
+      "type": "boolean",
+      "description": "Include paired [Render | Real Ref] multi-view overview strip with hotspot boxes highlighted (default true)."
+     },
+     "format": {
+      "type": "string",
+      "enum": [
+       "jpeg",
+       "webp",
+       "png"
+      ],
+      "description": "Encoding for returned overview and hotspot diagnostic cards (default 'jpeg')."
+     },
+     "quality": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100,
+      "description": "JPEG/WebP quality (1-100, default 88)."
+     }
+    },
+    "required": [
+     "camera_path"
+    ],
     "additionalProperties": false
    }
   }

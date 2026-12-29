@@ -36,8 +36,7 @@ export const VISUAL_PRESCREEN_POLICY =
   "Always inspect the actual render or magnify crop yourself before declaring final visual sign-off or diagnosing subtle geometry errors.";
 
 export const STUDIO_BRIDGE_POLICY =
-  "SoL-Studio resident engines (Blender, Three.js / WebGL, MuJoCo):\n" +
-  "Resident engine tools (`blender`, `three`, `web`, `mujoco`, or linked `chain_start`/`look` workflows) keep scene state loaded between calls and return previews in the same tool call. " +
-  "Combine your scene edit and preview look in one resident tool call instead of spawning separate shell renders and file reads. " +
-  "For Three.js scenes, offline Three.js modules are served at `/_studio/three/build/three.module.js` and `/_studio/three/examples/jsm/`, and `three` supports `tkit check` (`script` + `cam`), instant `.glb` orbit previews (`glb`), or custom Three.js pages (`html`). " +
-  "When inspecting subtle local discrepancies after a `blender`, `three`, or `web` look, pass `.studio/last_blender_look.png`, `.studio/last_three_look.png`, or `.studio/last_web_look.png` directly into `magnify` (`compareMode='side_by_side'` or `'diff_heatmap'`) rather than re-rendering the whole scene.";
+  "SoL-Studio resident engines (Blender, Three.js / WebGL, MuJoCo) & fused visual_audit:\n" +
+  "Resident engine tools (`blender`, `visual_audit`, `three`, `web`, `mujoco`, or linked `chain_start`/`look` workflows) keep scene state loaded between calls and return previews in the same tool call. " +
+  "For multi-view calibrated 3D reconstruction, prefer `visual_audit`: ONE call optionally runs a `bpy` edit, batch-renders the evaluation views in resident Blender Cycles (with persistent BVH data), computes PSNR/SSIM/MAE/delta_luma/delta_rgb, checks exposure integrity (always use a SINGLE fixed global exposure; never keyframe or lookup per-view exposure), and returns a paired overview plus the top-2 worst-MAE diff_heatmap hotspot cards directly. " +
+  "Use `magnify` (`compareMode='side_by_side'` or `'diff_heatmap'`) when inspecting specific fine details (e.g. reference signage/text or an exact sub-region not covered by auto-hotspots).";

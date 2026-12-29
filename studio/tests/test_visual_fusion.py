@@ -38,7 +38,7 @@ class VisualFusionMCPTest(unittest.TestCase):
             async with session("visual") as (client, ws):
                 listed = await client.list_tools()
                 names = sorted(t.name for t in listed.tools)
-                self.assertEqual(names, ["blender", "magnify", "mujoco", "three", "web"])
+                self.assertEqual(names, ["blender", "magnify", "mujoco", "three", "visual_audit", "web"])
 
                 ref_path = ws / "ref.png"
                 im = Image.new("RGB", (320, 240), (30, 35, 45))
@@ -104,6 +104,76 @@ class VisualFusionMCPTest(unittest.TestCase):
                     )
                     self.assertFalse(res_glb.isError, res_glb.content)
                     self.assertEqual(len([b for b in res_glb.content if b.type == "image"]), 1)
+
+                # 3. Test fused `visual_audit` (mode='existing': 2 views + exact hotspot localization + overview + 2 heatmaps)
+                (ws / "inputs" / "images").mkdir(parents=True, exist_ok=True)
+                (ws / "outputs" / "renders").mkdir(parents=True, exist_ok=True)
+                for idx, box_xy in [(0, (20, 20, 120, 100)), (3, (180, 130, 300, 220))]:
+                    ref_im = Image.new("RGB", (320, 240), (90, 100, 110))
+                    pred_im = Image.new("RGB", (320, 240), (90, 100, 110))
+                    ImageDraw.Draw(ref_im).rectangle(box_xy, fill=(230, 60, 40))
+                    ref_im.save(ws / "inputs" / "images" / f"ref_{idx:02d}.jpg", "JPEG", quality=95)
+                    pred_im.save(ws / "outputs" / "renders" / f"view_{idx:02d}.png", "PNG")
+                cam_doc = {
+                    "width": 320,
+                    "height": 240,
+                    "eval_views": [0, 3],
+                    "frames": [
+                        {"t": 0, "orig_name": "REF00", "image": "inputs/images/ref_00.jpg",
+                         "position": [0, -6, 2], "quaternion_wxyz": [0.81, 0.58, 0.0, 0.0], "fov_y_deg": 45.0},
+                        {"t": 3, "orig_name": "REF03", "image": "inputs/images/ref_03.jpg",
+                         "position": [2, -6, 2], "quaternion_wxyz": [0.81, 0.58, 0.0, 0.0], "fov_y_deg": 45.0},
+                    ],
+                }
+                (ws / "inputs" / "camera_path.json").write_text(json.dumps(cam_doc), encoding="utf-8")
+                res_va = await client.call_tool(
+                    "visual_audit",
+                    {
+                        "camera_path": "inputs/camera_path.json",
+                        "mode": "existing",
+                        "renders_dir": "outputs/renders",
+                        "top_hotspots": 2,
+                        "format": "jpeg",
+                    },
+                )
+                self.assertFalse(res_va.isError, res_va.content)
+                va_payload = json.loads(res_va.content[0].text)
+                self.assertEqual(va_payload["n_views"], 2)
+                self.assertEqual(len(va_payload["top_hotspots"]), 2)
+                # 1 overview image + 2 hotspot diff_heatmap cards = 3 images in ONE tool call
+                self.assertEqual(len([b for b in res_va.content if b.type == "image"]), 3)
+                self.assertTrue((ws / ".studio" / "last_visual_audit.jpg").is_file())
+
+                # 4. If Blender is installed: test fused `visual_audit` (mode='blender' + animated exposure warning check)
+                if shutil.which(os.environ.get("STUDIO_BLENDER") or "blender"):
+                    anim_code = (
+                        "import bpy\n"
+                        "S = bpy.context.scene\n"
+                        "S.view_settings.exposure = -0.5\n"
+                        "S.view_settings.keyframe_insert(data_path='exposure', frame=1)\n"
+                        "S.view_settings.exposure = 0.5\n"
+                        "S.view_settings.keyframe_insert(data_path='exposure', frame=25)\n"
+                    )
+                    res_va_bl = await client.call_tool(
+                        "visual_audit",
+                        {
+                            "camera_path": "inputs/camera_path.json",
+                            "mode": "blender",
+                            "code": anim_code,
+                            "engine": "workbench",
+                            "size": [320, 240],
+                            "top_hotspots": 1,
+                            "save_renders_dir": "outputs/va_renders",
+                        },
+                    )
+                    self.assertFalse(res_va_bl.isError, res_va_bl.content)
+                    va_bl_payload = json.loads(res_va_bl.content[0].text)
+                    self.assertEqual(va_bl_payload["n_views"], 2)
+                    self.assertTrue(va_bl_payload["exposure_audit"]["exposure_animated"])
+                    self.assertEqual(va_bl_payload["exposure_audit"]["status"], "ANIMATED_WARNING")
+                    self.assertTrue((ws / "outputs" / "va_renders" / "view_00.png").is_file())
+                    self.assertTrue((ws / "outputs" / "va_renders" / "view_03.png").is_file())
+                    self.assertEqual(len([b for b in res_va_bl.content if b.type == "image"]), 2)
 
         asyncio.run(run())
 
