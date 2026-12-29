@@ -6,3 +6,5 @@ Pillow==13.0.0
 mujoco==4.1.0
 pypdfium2==5.16.0
 pdfplumber==0.11.11
+opencv-python-headless==4.13.0.92
+plyfile==1.1.3

@@ -41,10 +41,10 @@ from PIL import Image, ImageDraw, ImageFont
 
 if __package__:
     from .browser_worker import BrowserWorker
-    from . import visual_audit as va
+    from . import visual_audit as va, measurement, audit_mesh
 else:
     from browser_worker import BrowserWorker
-    import visual_audit as va
+    import visual_audit as va, measurement, audit_mesh
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RELEASE = os.path.dirname(HERE)
@@ -228,7 +228,7 @@ def t_blender(a):
             req['camera_path'] = wpath(cam)
         else:
             req['camera'] = cam
-        stamp = int(time.time() * 1000)
+        stamp = time.time_ns()
         pngs = [os.path.join(TMP, f'bl_{stamp}_{i}.png') for i in range(len(look['times']))]
         req['shots'] = [{'t': float(t), 'png': p} for t, p in zip(look['times'], pngs)]
         req['res'] = look.get('size')
@@ -615,10 +615,47 @@ def _find_existing_render(renders_dir_abs: str, t_val: float, render_paths: dict
     raise ToolError(f'rendered image for t={t_val:g} not found in {renders_dir_abs}')
 
 
+def _geometry_request(request):
+    result = engine_call(_bl, 'Blender', blender_conn, dict(cwd=WS,**request))
+    if not result["ok"]:
+        raise ToolError(result["text"])
+    return result["info"]
+
+
+def t_probe_pixel(a):
+    path = wpath(a["camera_path"])
+    with open(path,encoding="utf8") as src:
+        cp = json.load(src)
+    result = measurement.probe(a, cp, lambda name:_resolve_ref_image(path,name))
+    return [text(json.dumps(result,allow_nan=False))], {"ok":True}
+
+
+def t_autofit(a):
+    path = wpath(a["camera_path"])
+    with open(path,encoding="utf8") as src:
+        cp = json.load(src)
+    req = {"snapshot":True}
+    if a.get("file"):
+        req["open"] = wpath(a["file"])
+    with LOCKS["blender"]:
+        mesh = audit_mesh.Mesh(_geometry_request(req)["mesh"])
+        result = audit_mesh.autofit(mesh,cp,a,lambda name:_resolve_ref_image(path,name))
+        if a.get("apply") and not result["warnings"]:
+            obj = next(o for o in mesh.objects if o["name"]==a["object"])
+            _geometry_request({"adopt":{"object":a["object"],"before":obj["matrix"],"after":result["matrix_world"]}})
+            result.update(applied=True,previous_matrix_world=obj["matrix"])
+    return [text(json.dumps(result,allow_nan=False))], {"ok":True,"applied":result["applied"]}
+
+
+# A resident service belongs to one workspace. Avoid cross-workspace and stale on-disk history.
+_AUDIT_HISTORY = {}
+
+
 def t_visual_audit(a):
     """Fused multi-view render + PSNR/SSIM/MAE/luma/RGB audit + automatic top-K worst diff_heatmap hotspots."""
     cp_abs = wpath(a['camera_path'])
-    cp = json.loads(open(cp_abs, encoding='utf-8').read())
+    with open(cp_abs, encoding='utf-8') as src:
+        cp = json.load(src)
     frames = sorted(cp.get('frames') or [], key=lambda x: float(x['t']))
     if not frames:
         raise ToolError('camera_path.json contains no frames')
@@ -637,12 +674,35 @@ def t_visual_audit(a):
     fmt = (a.get('format') or 'jpeg').lower()
     quality = int(a.get('quality') or 88)
     top_k = int(a['top_hotspots']) if a.get('top_hotspots') is not None else 2
-    grid = tuple(a.get('grid') or [4, 3])
+    grid = a.get("grid")
+    side = a.get("window_px",96)
+    if grid and "window_px" in a:
+        raise ToolError("use grid or window_px, not both")
+    if len({f["t"] for f in matched_frames}) != len(matched_frames):
+        raise ToolError("requested times resolve to duplicate frames")
+    roi = a.get("roi_norm")
+    size = a.get("size") or [int(cp.get("width",960)),int(cp.get("height",640))]
+    if len(matched_frames)>12 or min(size)<1:
+        raise ToolError("expected at most 12 views and positive image dimensions")
+    if mode=="existing" and a.get("size"):
+        raise ToolError("existing mode uses the reference size")
+    if roi and mode=="blender" and a.get("engine")=="workbench":
+        raise ToolError("roi_norm requires Cycles or existing mode")
+    rect = measurement.box_pixels(roi,*size) if roi else None
+    snapshot = mode=="blender" and top_k>0 and a.get("geometry",True)
+    mesh = None
+    cameras = {}
+    if snapshot:
+        for f in matched_frames:
+            cam = measurement.camera(cp,f).scaled(*size)
+            cameras[float(f["t"])] = cam.crop(rect) if rect else cam
+    regions = {}
+    signature = hashlib.sha256(json.dumps(cp,sort_keys=True).encode())
     include_overview = True if a.get('include_overview') is None else bool(a['include_overview'])
 
     audit_dir = os.path.join(EVDIR, 'visual_audit')
     os.makedirs(audit_dir, exist_ok=True)
-    stamp = int(time.time() * 1000)
+    stamp = time.time_ns()
 
     bl_info = None
     bl_secs = None
@@ -662,7 +722,10 @@ def t_visual_audit(a):
         for f in matched_frames:
             t_num = float(f['t'])
             t_tag = f'{int(round(t_num)):02d}' if abs(t_num - round(t_num)) < 1e-6 else f'{t_num:g}'
-            out_png = os.path.join(render_out_dir, f'view_{t_tag}.png')
+            suffix = ("_roi_"+"_".join(map(str,rect))) if rect else ""
+            out_png = os.path.join(render_out_dir, f'view_{t_tag}{suffix}.png')
+            if save_dir_rel:
+                out_png = wpath(out_png,must_exist=False)
             render_files.append(out_png)
             shots_req.append({'t': t_num, 'png': out_png})
 
@@ -671,9 +734,9 @@ def t_visual_audit(a):
             'code': (a.get('code') or None),
             'camera_path': cp_abs,
             'shots': shots_req,
-            'res': a.get('size') or [int(cp.get('width', 960)), int(cp.get('height', 640))],
+            'res': size, 'rect':rect, 'audit':True, 'snapshot':snapshot,
             'engine': (a.get('engine') or 'cycles').lower(),
-            'samples': int(a.get('samples') or 24),
+            'samples': int(a.get('samples') or 96),
         }
         if a.get('file'):
             req['open'] = wpath(a['file'])
@@ -686,9 +749,11 @@ def t_visual_audit(a):
         bl_text = (r.get('text') or '').strip()
         if not r.get('ok'):
             raise ToolError('\n'.join(bl_notes + ([bl_text] if bl_text else []) + ['[blender error]']))
+        if snapshot:
+            mesh = audit_mesh.Mesh(bl_info.pop("mesh"))
     elif mode == 'existing':
-        renders_dir_abs = wpath(a.get('renders_dir') or 'outputs/renders', must_exist=True)
         rpaths = a.get('render_paths')
+        renders_dir_abs = wpath(a.get('renders_dir') or 'outputs/renders', must_exist=not rpaths)
         for f in matched_frames:
             render_files.append(_find_existing_render(renders_dir_abs, float(f['t']), rpaths))
     else:
@@ -700,9 +765,27 @@ def t_visual_audit(a):
         ref_abs = _resolve_ref_image(cp_abs, f.get('image') or '')
         if not os.path.isfile(rpath):
             raise ToolError(f'expected render missing: {rpath}')
-        ref_im = Image.open(ref_abs).convert('RGB')
-        pred_im = Image.open(rpath).convert('RGB')
-        m = va.compute_view_metrics(ref_im, pred_im, grid=grid)
+        with Image.open(ref_abs) as image:
+            ref_im = image.convert("RGB")
+        with Image.open(rpath) as image:
+            pred_im = image.convert("RGB")
+        signature.update(ref_im.tobytes())
+        full = tuple(size) if mode=="blender" else ref_im.size
+        if ref_im.size != full:
+            ref_im = ref_im.resize(full,Image.Resampling.LANCZOS)
+        area = measurement.box_pixels(roi,*full) if roi else [0,0,*full]
+        if mode=="existing":
+            if pred_im.size != full:
+                pred_im = pred_im.resize(full,Image.Resampling.LANCZOS)
+            pred_im = pred_im.crop(area)
+        ref_im = ref_im.crop(area)
+        if pred_im.size != ref_im.size:
+            raise ToolError(f"rendered region size {pred_im.size} does not match expected {ref_im.size}")
+        regions[float(f["t"])] = (area,full)
+        m = va.compute_view_metrics(ref_im,pred_im,grid=grid,side=side,count=top_k)
+        m["region_px"] = area
+        m["full_size"] = list(full)
+        m["worst_hotspot_bbox_norm"] = [(v+area[i%2])/full[i%2] for i,v in enumerate(m["_cells"][0]["bbox_px"])]
         m['t'] = float(f['t']) if abs(float(f['t']) - round(float(f['t']))) > 1e-6 else int(round(float(f['t'])))
         m['orig_name'] = f.get('orig_name') or os.path.basename(ref_abs)
         m['render_path'] = os.path.relpath(rpath, WS) if rpath.startswith(WS + os.sep) else rpath
@@ -719,7 +802,7 @@ def t_visual_audit(a):
 
     hotspots = va.select_top_hotspots(per_view_internal, top_k=top_k)
     exposure_audit = va.build_exposure_guidance(
-        mean_dluma, mean_drgb, (bl_info or {}).get('exposure_audit')
+        mean_dluma, mean_drgb, (bl_info or {}).get('exposure_audit'), regional=bool(roi)
     )
 
     pair_by_t = {rec['t']: (pred_im, ref_im) for rec, pred_im, ref_im in pairs}
@@ -727,6 +810,18 @@ def t_visual_audit(a):
     hotspot_blocks = []
     for h in hotspots:
         pred_im, ref_im = pair_by_t[h['t']]
+        area, full = regions[h["t"]]
+        local = h["local_bbox_px"] = h["bbox_px"]
+        h["local_bbox_norm"] = h["bbox_norm"]
+        h["bbox_px"] = [v+area[i%2] for i,v in enumerate(local)]
+        h["bbox_norm"] = [v/full[i%2] for i,v in enumerate(h["bbox_px"])]
+        h["delta_sat"] = va.saturation_delta(pred_im.crop(local),ref_im.crop(local))
+        h["warnings"] = ["OVERSATURATED"] if h["delta_sat"]>8 else []
+        if mesh is not None:
+            geo = audit_mesh.hotspot_geometry(mesh,cameras[h["t"]],ref_im,pred_im,local)
+            if "pixel" in geo:
+                geo["pixel"] = [v+area[i] for i,v in enumerate(geo["pixel"])]
+            h["geometry"] = geo
         raw, mime, ext, sz = va.render_hotspot_card(h, pred_im, ref_im, fmt=fmt, quality=quality)
         hs_path = os.path.join(audit_dir, f'hotspot_{stamp}_r{h["rank"]}_t{h["t"]}{ext}')
         with open(hs_path, 'wb') as outf:
@@ -737,7 +832,7 @@ def t_visual_audit(a):
         saved_hotspots.append(rel_hs)
         hotspot_blocks.append(text(
             f"Hotspot #{h['rank']} (t={h['t']}, {h['orig_name']}, bbox={h['bbox_norm']}, "
-            f"cell_MAE={h['cell_mae']}, crop_PSNR={h['crop_psnr_db']}dB): [Render | Real Ref | |Diff| x3 Heatmap]"
+            f"cell_MAE={h['cell_mae']}, crop_PSNR={h['crop_psnr_db']}dB): [Render | Real Ref | Diff x3 | Canny: cyan ref, amber render, white both]"
         ))
         hotspot_blocks.append(types.ImageContent(type='image', mimeType=mime, data=base64.b64encode(raw).decode()))
 
@@ -755,6 +850,16 @@ def t_visual_audit(a):
         overview_blocks.append(text(f'Overview ({n} views, [Render | Real Ref] pairs with top-{len(hotspots)} hotspot boxes): {overview_rel}'))
         overview_blocks.append(types.ImageContent(type='image', mimeType=ov_mime, data=base64.b64encode(ov_raw).decode()))
 
+    progress = None
+    if top_k:
+        key = (cp_abs,signature.digest(),mode,(bl_info or {}).get("file") or a.get("renders_dir"),a.get("engine","cycles"),
+               a.get("samples",96),str(regions),side,str(grid),a.get("track_id","default"))
+        previous = None if a.get("reset_stall") else _AUDIT_HISTORY.get(key)
+        if hotspots:
+            progress = va.progress(previous,hotspots[0])
+        if len(_AUDIT_HISTORY)>=128 and key not in _AUDIT_HISTORY:
+            _AUDIT_HISTORY.pop(next(iter(_AUDIT_HISTORY)))
+        _AUDIT_HISTORY[key] = progress
     per_view_clean = [{k: v for k, v in rec.items() if not k.startswith('_')} for rec in per_view_internal]
     worst_view = max(per_view_clean, key=lambda x: x['mae'])
     payload = {
@@ -768,7 +873,10 @@ def t_visual_audit(a):
             'mae': mean_mae,
             'delta_luma': mean_dluma,
             'delta_rgb': mean_drgb,
+            'delta_sat': round(sum(v['delta_sat'] for v in per_view_internal)/n,1),
         },
+        'scope':'roi' if roi else 'full',
+        'progress': progress,
         'worst_view': {'t': worst_view['t'], 'orig_name': worst_view['orig_name'], 'psnr_db': worst_view['psnr_db'], 'mae': worst_view['mae']},
         'exposure_audit': exposure_audit,
         'per_view': per_view_clean,
@@ -781,14 +889,17 @@ def t_visual_audit(a):
     if mode == 'blender':
         payload['blender'] = {
             'engine': (a.get('engine') or 'cycles').lower(),
-            'samples': int(a.get('samples') or 24),
+            'samples': int(a.get('samples') or 96) if bl_info.get("engine")=="cycles" else None,
             'secs': bl_secs,
             'file': (bl_info or {}).get('file'),
             'notes': bl_notes,
             'stdout_tail': bl_text[-1500:] if bl_text else '',
         }
 
-    blocks = [text(json.dumps(payload, ensure_ascii=False, indent=2))] + overview_blocks + hotspot_blocks
+    for hotspot in hotspots:
+        hotspot.pop("local_bbox_px")
+        hotspot.pop("local_bbox_norm")
+    blocks = [text(json.dumps(payload, ensure_ascii=False, separators=(",",":"),allow_nan=False))] + overview_blocks + hotspot_blocks
     meta = {
         'ok': True,
         'mode': mode,
@@ -808,6 +919,8 @@ if VISUAL_MODE:
     DISPATCH['magnify'] = t_magnify
     DISPATCH['three'] = t_three
     DISPATCH['visual_audit'] = t_visual_audit
+    DISPATCH['probe_pixel'] = t_probe_pixel
+    DISPATCH['autofit'] = t_autofit
 assert set(DISPATCH) == set(TOOLS), 'dispatch table must equal the schema tools'
 server = Server(SCHEMA.get('server', 'sol-studio'), version=VERSION)
 SEQ = {'n': 0}

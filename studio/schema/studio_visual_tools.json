@@ -453,7 +453,7 @@
   },
   {
    "name": "visual_audit",
-   "description": "Action-fused multi-view visual audit in ONE call: optionally edits/opens the scene in the resident Blender session, batch-renders the calibrated evaluation views (using Cycles OptiX+OIDN with persistent BVH data by default, or Workbench), computes exact per-view and mean PSNR / gain-normalized PSNR / SSIM / MAE / delta_luma / delta_rgb against the paired reference photographs in camera_path.json, audits exposure integrity (warns if per-view exposure animation keyframes are present; enforce a single fixed global exposure), and automatically crops & returns the top-K highest-MAE spatial regions as [Render | Real Ref | |Diff| x3 Heatmap] diagnostic cards alongside a paired overview strip. Also supports mode='existing' to audit already-rendered PNG/JPEG/WebP files without re-rendering.",
+   "description": "Edit and render calibrated views in resident Blender or score existing renders against references. Returns PSNR, gain-normalized PSNR, SSIM, MAE, delta_luma, delta_rgb, delta_sat (pp), exposure warnings, overview and sliding-window hotspot cards. Canny is cyan for reference and amber for render. Use a returned full-frame bbox_norm as roi_norm to recheck a local repair. Treat geometry offsets as hypotheses. Switch regions on STALL_SWITCH_HOTSPOT.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -509,7 +509,7 @@
       "type": "integer",
       "minimum": 4,
       "maximum": 256,
-      "description": "Cycles sample count when mode='blender' and engine='cycles' (default 24 for fast iteration, 64-96 for final sign-off)."
+      "description": "Cycles samples. Default 96 with AgX, adaptive 0.01 and accurate OIDN."
      },
      "size": {
       "type": [
@@ -564,7 +564,7 @@
       },
       "minItems": 2,
       "maxItems": 2,
-      "description": "[cols, rows] spatial grid used to locate worst-MAE hotspots (default [4, 3])."
+      "description": "Legacy [cols,rows] sets the width and height of a sliding window as fractions of the audited image. Omit with window_px."
      },
      "include_overview": {
       "type": "boolean",
@@ -584,10 +584,219 @@
       "minimum": 1,
       "maximum": 100,
       "description": "JPEG/WebP quality (1-100, default 88)."
+     },
+     "roi_norm": {
+      "type": "array",
+      "items": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 1
+      },
+      "minItems": 4,
+      "maxItems": 4,
+      "description": "Full-image [left,top,right,bottom] normalized to 0..1. Origin at top left, right and bottom exclusive. Cycles renders only the film border. Existing mode crops both full images."
+     },
+     "window_px": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1024,
+      "description": "Square MAE window, default 96, clamped to the shorter side."
+     },
+     "geometry": {
+      "type": "boolean",
+      "description": "Inspect evaluated Blender mesh hits, materials and depth-aware translation candidates. Default true in Blender, unavailable with existing images."
+     },
+     "track_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "description": "Isolate progress across independent edit series in this server session."
+     },
+     "reset_stall": {
+      "type": "boolean",
+      "description": "Start tracking a fresh baseline."
      }
     },
     "required": [
      "camera_path"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "probe_pixel",
+   "description": "Measure a reference pixel or box from one calibrated view. Provide aligned metric optical-axis depth (NPY or PNG) or world XYZ point_cloud (PLY). Returns nearest valid world point, support and robust plane with height only for horizontal surfaces. Calibration uses Blender camera-to-world, world Z up, metres.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "camera_path": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Workspace path to camera_path.json containing frames ([{t, position, quaternion_wxyz, matrix_4x4?, fov_y_deg, image, orig_name?}]) and optional eval_views."
+     },
+     "t": {
+      "type": "number"
+     },
+     "depth": {
+      "type": "string",
+      "minLength": 1
+     },
+     "depth_scale": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "Metres per raw unit. Defaults to 0.001 for uint16 or 1 for floating point."
+     },
+     "point_cloud": {
+      "type": "string",
+      "minLength": 1
+     },
+     "pixel": {
+      "type": "array",
+      "items": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "minItems": 2,
+      "maxItems": 2,
+      "description": "Zero-based pixel [u,v] at camera_path resolution. Omit when using bbox_norm."
+     },
+     "bbox_norm": {
+      "type": "array",
+      "items": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 1
+      },
+      "minItems": 4,
+      "maxItems": 4,
+      "description": "Full-image [left,top,right,bottom] normalized to 0..1. Origin at top left, right and bottom exclusive."
+     },
+     "radius_px": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 256,
+      "description": "Pixel search and plane radius, default 6."
+     },
+     "tolerance_m": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 1,
+      "description": "Plane inlier tolerance, default 0.01 m."
+     }
+    },
+    "required": [
+     "camera_path",
+     "t"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "autofit",
+   "description": "Fit a single independent Blender mesh to two or more calibrated foreground masks, with optional aligned metric depth and held-out checks. CPU only. Optimize shared world XY translation, Z yaw and heading-aligned scale with top or bottom pinned. Report strictly improved loss history, bounds and topology warnings. Dry run by default.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "camera_path": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Workspace path to camera_path.json containing frames ([{t, position, quaternion_wxyz, matrix_4x4?, fov_y_deg, image, orig_name?}]) and optional eval_views."
+     },
+     "file": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Optional workspace path to a .blend/.glb to open in resident Blender first (mode='blender')."
+     },
+     "object": {
+      "type": "string",
+      "minLength": 1
+     },
+     "views": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 12,
+      "items": {
+       "type": "object",
+       "properties": {
+        "t": {
+         "type": "number"
+        },
+        "mask": {
+         "type": "string",
+         "minLength": 1,
+         "description": "Binary object mask, PNG or NPY, full camera_path resolution."
+        },
+        "depth": {
+         "type": "string",
+         "minLength": 1
+        },
+        "depth_scale": {
+         "type": "number",
+         "exclusiveMinimum": 0,
+         "description": "Metres per raw unit. Defaults to 0.001 for uint16 or 1 for floating point."
+        },
+        "holdout": {
+         "type": "boolean"
+        }
+       },
+       "required": [
+        "t",
+        "mask"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "pin_mode": {
+      "type": "string",
+      "enum": [
+       "bottom",
+       "top"
+      ],
+      "description": "Lock original min Z (default) or max Z."
+     },
+     "parameters": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+       "type": "string",
+       "enum": [
+        "tx",
+        "ty",
+        "yaw",
+        "sx",
+        "sy",
+        "sz"
+       ]
+      },
+      "description": "Only vary these parameters. Default all six."
+     },
+     "max_shift_m": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 1
+     },
+     "max_yaw_deg": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 90
+     },
+     "max_scale_delta": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 0.8
+     },
+     "apply": {
+      "type": "boolean",
+      "description": "Opt in to apply a strictly improving, warning-free fit to the resident mesh only. Never saves a file."
+     }
+    },
+    "required": [
+     "camera_path",
+     "object",
+     "views"
     ],
     "additionalProperties": false
    }

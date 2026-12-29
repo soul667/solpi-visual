@@ -218,7 +218,8 @@ export function createBridge({ schemaFile, command, workflow = false, profile, e
             const rec = { index: i, mimeType: b.mimeType, bytes: bytes.length, sha256: sha(bytes) };
             const dir = join(EVDIR, "images");
             mkdirSync(dir, { recursive: true });
-            rec.file = join(dir, `${String(n).padStart(4, "0")}-${tool.name}-${i}.png`);
+            const ext = ({ "image/jpeg": "jpg", "image/webp": "webp" })[b.mimeType] ?? "png";
+            rec.file = join(dir, `${String(n).padStart(4, "0")}-${tool.name}-${i}.${ext}`);
             try { writeFileSync(rec.file, bytes); } catch {}
             images.push(rec);
           });

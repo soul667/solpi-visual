@@ -21,6 +21,9 @@ from multiprocessing.connection import Listener
 import bpy
 from mathutils import Matrix, Quaternion, Vector
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import blender_geometry
+
 args = sys.argv[sys.argv.index("--") + 1:]
 addr_file, key = args[0], bytes.fromhex(args[1])
 ns = {"bpy": bpy, "__name__": "__studio__"}
@@ -88,6 +91,27 @@ def _detect_exposure_animation(sc):
     return False
 
 
+# ModelKnife full_region: use the full projection and crop only the Cycles film.
+def set_border(r, rect):
+    r.use_border = r.use_crop_to_border = bool(rect)
+    if rect:
+        w, h = r.resolution_x, r.resolution_y
+        x, y, right, bottom = rect
+        def bound(v, size):
+            return min(1., (v+.125)/size) if v else 0.
+        r.border_min_x, r.border_max_x = 0, 1
+        r.border_min_y, r.border_max_y = 0, 1
+        r.border_max_x, r.border_min_x = bound(right,w), bound(x,w)
+        r.border_max_y, r.border_min_y = bound(h-y,h), bound(h-bottom,h)
+
+
+AUDIT_QUALITY = dict(adaptive_threshold=.01, transparent_max_bounces=72, diffuse_bounces=8,
+                     glossy_bounces=8, transmission_bounces=12, max_bounces=16,
+                     pixel_filter_type="BLACKMAN_HARRIS", filter_width=1.2,
+                     denoising_input_passes="RGB_ALBEDO_NORMAL", denoising_prefilter="ACCURATE",
+                     caustics_reflective=True, caustics_refractive=True, blur_glossy=1.)
+
+
 def shots(req):
     sc = bpy.context.scene
     sh = sc.display.shading
@@ -96,6 +120,11 @@ def shots(req):
            sc.render.use_persistent_data)
     old_cycles = (sc.cycles.device, sc.cycles.samples, sc.cycles.use_adaptive_sampling,
                   sc.cycles.adaptive_threshold, sc.cycles.use_denoising, sc.cycles.denoiser)
+    old_quality = {k:getattr(sc.cycles,k) for k in AUDIT_QUALITY}
+    old_view = (sc.view_settings.view_transform, sc.view_settings.look)
+    r = sc.render
+    old_border = {k:getattr(r,k) for k in ("use_border","use_crop_to_border","border_min_x","border_max_x",
+                  "border_min_y","border_max_y","pixel_aspect_x","pixel_aspect_y")}
     old_marker_cams = [(m, m.camera) for m in sc.timeline_markers]
     settings = sc.render.image_settings
     image_format = (settings.file_format, settings.color_mode, settings.color_depth)
@@ -138,10 +167,10 @@ def shots(req):
                     try:
                         prefs.compute_device_type = backend
                         prefs.get_devices()
-                        devs = [d for d in prefs.devices if d.type == backend]
+                        devs = [d for d in prefs.devices if d.type == backend and "5880" not in d.name]
                         if devs:
                             for d in prefs.devices:
-                                d.use = (d.type == backend)
+                                d.use = (d in devs)
                             sc.cycles.device = "GPU"
                             used_gpu = True
                             break
@@ -156,7 +185,12 @@ def shots(req):
             sc.cycles.adaptive_threshold = 0.02
             sc.cycles.use_denoising = True
             sc.cycles.denoiser = "OPENIMAGEDENOISE"
-            sc.render.use_persistent_data = len(req["shots"]) > 1
+            sc.render.use_persistent_data = len(req["shots"]) > 1 or bool(req.get("audit"))
+            if req.get("audit"):
+                for k, v in AUDIT_QUALITY.items():
+                    setattr(sc.cycles,k,v)
+                sc.view_settings.view_transform = "AgX"
+                sc.view_settings.look = "None"
         else:
             sc.render.engine = "BLENDER_WORKBENCH"
             sh.light = "STUDIO"
@@ -164,6 +198,7 @@ def shots(req):
         sc.render.film_transparent = False
         sc.render.resolution_x, sc.render.resolution_y = int(res[0]), int(res[1])
         sc.render.resolution_percentage = 100
+        set_border(sc.render,req.get("rect"))
         sc.render.image_settings.file_format = "PNG"
         sc.render.image_settings.color_mode = "RGB"
         if sc.world is None:
@@ -180,15 +215,19 @@ def shots(req):
                     tmp_cam.location = Vector(f["position"])
                     tmp_cam.rotation_mode = "QUATERNION"
                     tmp_cam.rotation_quaternion = Quaternion(f["quaternion_wxyz"])
-                fx = f.get("fx") or (cp.get("fx") if cp else None)
-                cp_w = float((cp.get("width") if cp else None) or res[0])
-                if fx:
-                    tmp_cam.data.sensor_fit = "HORIZONTAL"
-                    tmp_cam.data.sensor_width = 36.0
-                    tmp_cam.data.lens = 36.0 * float(fx) / cp_w
+                w, h = float(cp.get("width",res[0])), float(cp.get("height",res[1]))
+                fx = f.get("fx",cp.get("fx"))
+                if fx is not None:
+                    fy = float(f.get("fy",cp.get("fy",fx)))
                 else:
-                    tmp_cam.data.sensor_fit = "VERTICAL"
-                    tmp_cam.data.angle_y = math.radians(float(f.get("fov_y_deg", 50.0)))
+                    fy = fx = h/(2*math.tan(math.radians(float(f.get("fov_y_deg",cp.get("fov_y_deg",50))))/2))
+                ratio = float(fx)*res[0]/w/(fy*res[1]/h)
+                r.pixel_aspect_x, r.pixel_aspect_y = max(1.,1/ratio), max(1.,ratio)
+                tmp_cam.data.sensor_fit = "HORIZONTAL"
+                tmp_cam.data.sensor_width = 36.0
+                tmp_cam.data.lens = 36.0*float(fx)/w
+                tmp_cam.data.shift_x = .5-float(f.get("cx",cp.get("cx",w/2)))/w
+                tmp_cam.data.shift_y = (float(f.get("cy",cp.get("cy",h/2)))/h-.5)*ratio*res[1]/res[0]
                 tmp_cam.data.clip_start = 0.02
                 tmp_cam.data.clip_end = 250.0
                 bpy.context.view_layer.update()
@@ -220,6 +259,13 @@ def shots(req):
          sc.render.use_persistent_data) = old
         (sc.cycles.device, sc.cycles.samples, sc.cycles.use_adaptive_sampling,
          sc.cycles.adaptive_threshold, sc.cycles.use_denoising, sc.cycles.denoiser) = old_cycles
+        for k,v in old_quality.items():
+            setattr(sc.cycles,k,v)
+        sc.view_settings.view_transform, sc.view_settings.look = old_view
+        r.border_min_x = r.border_min_y = 0
+        r.border_max_x = r.border_max_y = 1
+        for k,v in old_border.items():
+            setattr(r,k,v)
         # Setting the file format can implicitly change the supported channel
         # and depth enums. Restore the format before the other two fields.
         settings.file_format, settings.color_mode, settings.color_depth = image_format
@@ -267,8 +313,13 @@ while True:
                             state["user_dirty"] = not saved
                             if saved:
                                 state["path"], state["mtime"] = os.path.abspath(fp), m
+                    if req.get("adopt"):
+                        blender_geometry.adopt(req["adopt"])
+                        state["user_dirty"] = True
                     if req.get("shots"):
                         info = shots(req)
+                    if req.get("snapshot"):
+                        info["mesh"] = blender_geometry.snapshot()
             except SystemExit:
                 raise
             except BaseException:

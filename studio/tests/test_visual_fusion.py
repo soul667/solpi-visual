@@ -38,7 +38,7 @@ class VisualFusionMCPTest(unittest.TestCase):
             async with session("visual") as (client, ws):
                 listed = await client.list_tools()
                 names = sorted(t.name for t in listed.tools)
-                self.assertEqual(names, ["blender", "magnify", "mujoco", "three", "visual_audit", "web"])
+                self.assertEqual(names, ["autofit", "blender", "magnify", "mujoco", "probe_pixel", "three", "visual_audit", "web"])
 
                 ref_path = ws / "ref.png"
                 im = Image.new("RGB", (320, 240), (30, 35, 45))
