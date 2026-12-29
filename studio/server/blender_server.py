@@ -96,6 +96,7 @@ def shots(req):
            sc.render.use_persistent_data)
     old_cycles = (sc.cycles.device, sc.cycles.samples, sc.cycles.use_adaptive_sampling,
                   sc.cycles.adaptive_threshold, sc.cycles.use_denoising, sc.cycles.denoiser)
+    old_marker_cams = [(m, m.camera) for m in sc.timeline_markers]
     settings = sc.render.image_settings
     image_format = (settings.file_format, settings.color_mode, settings.color_depth)
     subframe = sc.frame_subframe
@@ -109,6 +110,8 @@ def shots(req):
             data = bpy.data.cameras.new("studio_look_cam")
             tmp_cam = bpy.data.objects.new("studio_look_cam", data)
             sc.collection.objects.link(tmp_cam)
+            for m, _ in old_marker_cams:
+                m.camera = None
             sc.camera = tmp_cam
             res = req.get("res") or list(fit(int(cp.get("width", 640)), int(cp.get("height", 480))))
             cam_label = os.path.relpath(req["camera_path"], req.get("cwd") or os.getcwd())
@@ -221,6 +224,8 @@ def shots(req):
         # and depth enums. Restore the format before the other two fields.
         settings.file_format, settings.color_mode, settings.color_depth = image_format
         sc.frame_set(fc, subframe=subframe)
+        for m, c in old_marker_cams:
+            m.camera = c
         sc.camera = old[0]  # camera markers may have switched it in frame_set
         if tmp_world is not None:
             sc.world = None
