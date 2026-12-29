@@ -1,6 +1,6 @@
 {
   "name": "solpi-visual",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "Full SoL-Studio + solpi-visual v2 fused package for Pi 1.12+, Claude Code, Codex CLI, and OpenCode",
   "type": "module",
   "files": [

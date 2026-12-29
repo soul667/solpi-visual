@@ -461,6 +461,13 @@ loader.load({json.dumps('/' + glb_rel.lstrip('/'))}, (gltf) => {{
   window.__STUDIO_GLB_READY = true;
 }}, undefined, (err) => {{ window.__STUDIO_GLB_ERR = String(err); }});
 </script></body></html>"""
+    if os.path.isfile(html_path):
+        try:
+            with open(html_path, 'r', encoding='utf-8') as f:
+                if f.read() == html:
+                    return html_path
+        except OSError:
+            pass
     with open(html_path, 'w', encoding='utf-8') as f:
         f.write(html)
     return html_path
