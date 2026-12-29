@@ -36,7 +36,8 @@ export const VISUAL_PRESCREEN_POLICY =
   "Always inspect the actual render or magnify crop yourself before declaring final visual sign-off or diagnosing subtle geometry errors.";
 
 export const STUDIO_BRIDGE_POLICY =
-  "SoL-Studio resident engines:\n" +
-  "Resident engine tools (blender, web, mujoco, or linked chain_start/look workflows) keep scene state loaded between calls and return previews in the same tool call. " +
+  "SoL-Studio resident engines (Blender, Three.js / WebGL, MuJoCo):\n" +
+  "Resident engine tools (`blender`, `three`, `web`, `mujoco`, or linked `chain_start`/`look` workflows) keep scene state loaded between calls and return previews in the same tool call. " +
   "Combine your scene edit and preview look in one resident tool call instead of spawning separate shell renders and file reads. " +
-  "When inspecting subtle local discrepancies after a blender look, pass .studio/last_blender_look.png into magnify (with compareMode='side_by_side' or 'diff_heatmap' against a reference image) rather than re-rendering the whole scene.";
+  "For Three.js scenes, offline Three.js modules are served at `/_studio/three/build/three.module.js` and `/_studio/three/examples/jsm/`, and `three` supports `tkit check` (`script` + `cam`), instant `.glb` orbit previews (`glb`), or custom Three.js pages (`html`). " +
+  "When inspecting subtle local discrepancies after a `blender`, `three`, or `web` look, pass `.studio/last_blender_look.png`, `.studio/last_three_look.png`, or `.studio/last_web_look.png` directly into `magnify` (`compareMode='side_by_side'` or `'diff_heatmap'`) rather than re-rendering the whole scene.";

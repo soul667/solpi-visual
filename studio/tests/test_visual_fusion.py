@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end MCP test for the fused `solstudio visual` profile (Blender + magnify-v2)."""
+"""End-to-end MCP test for the fused `solstudio visual` profile (Blender + Three.js + magnify-v2)."""
 import asyncio
 import json
 import os
@@ -9,36 +9,77 @@ from PIL import Image, ImageDraw
 from client import session
 
 
+THREE_TEST_HTML = """<!doctype html>
+<html><head><meta charset="utf-8"><style>html,body,canvas{margin:0;width:100%;height:100%;overflow:hidden;}</style>
+<script type="importmap">{"imports":{"three":"/_studio/three/build/three.module.js"}}</script>
+</head><body><canvas id="c"></canvas><script type="module">
+import * as THREE from 'three';
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(320, 240, false);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1e232d);
+const cam = new THREE.PerspectiveCamera(45, 320 / 240, 0.1, 100);
+cam.position.set(0, 1.5, 4); cam.lookAt(0, 0, 0);
+scene.add(new THREE.DirectionalLight(0xffffff, 2.0));
+scene.add(new THREE.AmbientLight(0xffffff, 0.4));
+const cube = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.4, 1.4), new THREE.MeshStandardMaterial({ color: 0xd2783c }));
+scene.add(cube);
+window.renderAt = (t = 0) => { cube.rotation.y = Number(t) * Math.PI; renderer.render(scene, cam); };
+window.renderAt(0);
+window.__THREE_READY = true;
+</script></body></html>
+"""
+
+
 class VisualFusionMCPTest(unittest.TestCase):
-    def test_visual_profile_blender_and_magnify(self):
+    def test_visual_profile_blender_three_and_magnify(self):
         async def run():
             async with session("visual") as (client, ws):
                 listed = await client.list_tools()
                 names = sorted(t.name for t in listed.tools)
-                self.assertEqual(names, ["blender", "magnify", "mujoco", "web"])
+                self.assertEqual(names, ["blender", "magnify", "mujoco", "three", "web"])
 
                 ref_path = ws / "ref.png"
                 im = Image.new("RGB", (320, 240), (30, 35, 45))
                 ImageDraw.Draw(im).rectangle([80, 60, 240, 180], fill=(210, 120, 60))
                 im.save(ref_path, "PNG")
 
-                # 1. Test magnify directly on ref.png with normalized bbox + webp output
-                res_mag = await client.call_tool(
-                    "magnify",
+                # 1. Test offline Three.js HTML rendering via `three` (using /_studio/three/) -> last_three_look.png -> magnify
+                (ws / "three_scene.html").write_text(THREE_TEST_HTML, encoding="utf-8")
+                res_three_html = await client.call_tool(
+                    "three",
                     {
-                        "image": "ref.png",
-                        "bbox": [0.25, 0.25, 0.75, 0.75],
-                        "bboxMode": "normalized",
-                        "scale": 2,
-                        "format": "webp",
+                        "html": "three_scene.html",
+                        "size": [320, 240],
+                        "wait_for": "window.__THREE_READY === true",
+                        "look": {"times": [0, 0.25]},
                     },
                 )
-                self.assertFalse(res_mag.isError, res_mag.content)
-                imgs = [b for b in res_mag.content if b.type == "image"]
-                self.assertEqual(len(imgs), 1)
-                self.assertEqual(imgs[0].mimeType, "image/webp")
+                self.assertFalse(res_three_html.isError, res_three_html.content)
+                self.assertEqual(len([b for b in res_three_html.content if b.type == "image"]), 1)
+                last_three = ws / ".studio" / "last_three_look.png"
+                self.assertTrue(last_three.is_file(), "expected .studio/last_three_look.png after three html look")
 
-                # 2. If Blender is installed, test resident Blender -> last_blender_look.png -> magnify diff_heatmap
+                res_three_diff = await client.call_tool(
+                    "magnify",
+                    {
+                        "image": ".studio/last_three_look.png",
+                        "bbox": [0.05, 0.1, 0.45, 0.9],
+                        "bboxMode": "normalized",
+                        "reference": "ref.png",
+                        "referenceBbox": [0.1, 0.1, 0.9, 0.9],
+                        "compareMode": "diff_heatmap",
+                        "format": "webp",
+                        "scale": 1,
+                    },
+                )
+                self.assertFalse(res_three_diff.isError, res_three_diff.content)
+                self.assertEqual(len([b for b in res_three_diff.content if b.type == "image"]), 2)
+                three_receipt = json.loads(res_three_diff.content[0].text)
+                self.assertIn("diff_heatmap", three_receipt["images"])
+
+                # 2. If Blender is installed: Blender -> export .glb -> `three(glb=...)` orbit preview + `magnify`
                 if shutil.which(os.environ.get("STUDIO_BLENDER") or "blender"):
                     code = (
                         "import bpy\n"
@@ -46,36 +87,23 @@ class VisualFusionMCPTest(unittest.TestCase):
                         "bpy.ops.mesh.primitive_cube_add(size=2, location=(0, 0, 0))\n"
                         "bpy.ops.object.camera_add(location=(0, -6, 2), rotation=(1.25, 0, 0))\n"
                         "bpy.context.scene.camera = bpy.context.active_object\n"
+                        "bpy.ops.export_scene.gltf(filepath='outputs/cube.glb', export_format='GLB')\n"
                     )
                     res_bl = await client.call_tool(
                         "blender",
                         {"code": code, "look": {"times": [0], "size": [320, 240]}},
                     )
                     self.assertFalse(res_bl.isError, res_bl.content)
-                    bl_imgs = [b for b in res_bl.content if b.type == "image"]
-                    self.assertEqual(len(bl_imgs), 1)
-                    last_look = ws / ".studio" / "last_blender_look.png"
-                    self.assertTrue(last_look.is_file(), "expected .studio/last_blender_look.png to be saved")
+                    self.assertTrue((ws / ".studio" / "last_blender_look.png").is_file())
+                    self.assertTrue((ws / "outputs" / "cube.glb").is_file())
 
-                    res_diff = await client.call_tool(
-                        "magnify",
-                        {
-                            "image": ".studio/last_blender_look.png",
-                            "bbox": [0.1, 0.1, 0.9, 0.9],
-                            "bboxMode": "normalized",
-                            "reference": "ref.png",
-                            "referenceBbox": [0.1, 0.1, 0.9, 0.9],
-                            "compareMode": "diff_heatmap",
-                            "format": "png",
-                            "scale": 1,
-                        },
+                    # Instant Three.js GLB multi-angle orbit preview
+                    res_glb = await client.call_tool(
+                        "three",
+                        {"glb": "outputs/cube.glb", "orbitAngles": [0.0, 0.5], "size": [320, 240]},
                     )
-                    self.assertFalse(res_diff.isError, res_diff.content)
-                    diff_imgs = [b for b in res_diff.content if b.type == "image"]
-                    self.assertEqual(len(diff_imgs), 2)
-                    receipt = json.loads(res_diff.content[0].text)
-                    self.assertIn("diff_heatmap", receipt["images"])
-                    self.assertGreaterEqual(receipt["images"]["diff_heatmap"]["metrics"]["mae_norm"], 0)
+                    self.assertFalse(res_glb.isError, res_glb.content)
+                    self.assertEqual(len([b for b in res_glb.content if b.type == "image"]), 1)
 
         asyncio.run(run())
 

@@ -9,7 +9,13 @@ Works across **Pi 1.12+**, **Claude Code**, **Codex CLI**, and **OpenCode** (via
 1. **Full SoL-Studio (`studio/`)**:
    - Resident **Blender** (`blender -b --factory-startup`), **Headless Chromium/WebGL**, and **MuJoCo** engines kept warm between tool calls.
    - All 26 upstream SoL-Studio workflow profiles (`core`, `w01`–`w20`, `w10-code`, `pcbfix`, `workbook`, `delivery`) plus Claude Code & Codex plugin manifests (`.claude-plugin/`, `.agents/plugins/`).
-   - **New fused `visual` MCP profile (`solstudio visual`)**: exposes `blender`, `web`, `mujoco`, **and** `magnify` (`magnify-v2`) in one MCP server. Every `blender` look automatically saves `.studio/last_blender_look.png` so the agent can immediately inspect local discrepancies with `magnify` (`side_by_side` or `diff_heatmap`) without re-rendering.
+   - **New fused `visual` MCP profile (`solstudio visual`)**: exposes `blender`, **`three`**, `web`, `mujoco`, **and** `magnify` (`magnify-v2`) in one MCP server.
+     - **`three`** supports three modes:
+       1. `script` + `cam`: runs `tkit check` (ThreeKnife Z-up metric Three.js + BVH spatial/grounding gates + warm RTX GPU daemon) and returns `check_report.json` summary + `board.jpg`/`render.png`.
+       2. `glb`: instant multi-angle orbit preview of any `.glb`/`.gltf` via built-in offline Three.js 0.180 viewer.
+       3. `html`: opens custom workspace Three.js pages with offline Three.js modules automatically served at `/_studio/three/build/three.module.js` and `/_studio/three/examples/jsm/`.
+     - Every `blender`, `three`, and `web` look automatically saves `.studio/last_blender_look.png`, `.studio/last_three_look.png`, and `.studio/last_web_look.png` so the agent can immediately inspect local discrepancies with `magnify` (`side_by_side` or `diff_heatmap`) without re-rendering.
+     - Set `STUDIO_WEBGL_GPU=1` to use hardware GPU WebGL instead of SwiftShader software WebGL.
    - `studio/install.sh` auto-provisions Python 3.12 via `uv` when system `python3 < 3.12`, and `browser_server.cjs` auto-detects system Chrome/Chromium when `SKIP_BROWSER=1` is used.
 
 2. **`solpi-visual` v2 Pi Extension (`src/`)**:
@@ -58,7 +64,7 @@ Create `.pi/solpi-visual.json` in your 3D project (or `~/.pi/agent/solpi-visual.
   "magnify": true,
   "awaitRender": true,
   "studio": true,
-  "studioProfile": "core",
+  "studioProfile": "visual",
   "visualPrescreen": false,
   "defaultImageFormat": "png",
   "defaultMaxSide": 1024
@@ -73,7 +79,7 @@ node scripts/check-solpi-visual-config.mjs --config .pi/solpi-visual.json --requ
 
 ### 3. Use in Claude Code / Codex CLI / OpenCode
 
-**Fused MCP server (`blender` + `web` + `mujoco` + `magnify` v2):**
+**Fused MCP server (`blender` + `three` + `web` + `mujoco` + `magnify` v2):**
 
 ```bash
 # Claude Code

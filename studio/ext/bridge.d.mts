@@ -5,6 +5,7 @@ export interface BridgeOptions {
   command?: string;
   workflow?: boolean;
   profile?: string;
+  excludeTools?: string[];
 }
 
 export function createBridge(options: BridgeOptions): (pi: ExtensionAPI) => void;

@@ -3,17 +3,27 @@ import { createBridge } from "../studio/ext/bridge.mjs";
 import { loadSceneConfig, type SceneConfig } from "./config.ts";
 import { createSceneController } from "./scene/index.ts";
 
-function resolveStudioBridgeOptions(config: SceneConfig): { schemaFile: string; workflow: boolean; profile: string } {
+function resolveStudioBridgeOptions(config: SceneConfig): {
+  schemaFile: string;
+  workflow: boolean;
+  profile: string;
+  excludeTools?: string[];
+} {
   if (config.studioProfile === "w17") {
     return { schemaFile: "schema/studio_w17_tools.json", workflow: true, profile: "w17" };
   }
   if (config.studioProfile === "w10-code") {
     return { schemaFile: "schema/studio_film_tools.json", workflow: true, profile: "w10-code" };
   }
-  // When solpi-visual's native typed `magnify` (with outputSchema) is enabled, use `core` for the
-  // resident engine bridge so `magnify` is never double-registered.
-  if (config.studioProfile === "visual" && !config.magnify) {
-    return { schemaFile: "schema/studio_visual_tools.json", workflow: false, profile: "visual" };
+  if (config.studioProfile === "visual") {
+    // Keep `three`, `blender`, `web`, `mujoco` from the fused visual MCP server, while letting
+    // solpi-visual's native typed `magnify` (with Pi 1.12 outputSchema) handle magnify when enabled.
+    return {
+      schemaFile: "schema/studio_visual_tools.json",
+      workflow: false,
+      profile: "visual",
+      excludeTools: config.magnify ? ["magnify"] : [],
+    };
   }
   return { schemaFile: "schema/studio_tools.json", workflow: false, profile: "core" };
 }

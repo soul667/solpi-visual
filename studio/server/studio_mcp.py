@@ -305,6 +305,15 @@ def t_web(a):
     meta = {'ok': bool(r.get('ok')), 'reloaded': bool(r.get('reloaded')), 'frames': len(tiles)}
     if tiles:
         img, im = sheet(tiles, pixel_art=bool(crop))
+        last_web_path = os.path.join(EVDIR, 'last_web_look.png')
+        try:
+            with open(last_web_path, 'wb') as lf:
+                lf.write(base64.b64decode(img.data))
+            if VISUAL_MODE:
+                rel_web = os.path.relpath(last_web_path, WS) if last_web_path.startswith(WS + os.sep) else last_web_path
+                blocks.append(text(json.dumps({'last_web_look': rel_web})))
+        except OSError:
+            pass
         blocks.append(img)
         meta['image'] = im
     return blocks, meta
@@ -410,9 +419,164 @@ def t_magnify(a):
     return blocks, {'ok': True, 'compare_mode': compare_mode, 'cached': bool(receipt.get('cached'))}
 
 
+def _write_glb_viewer_html(viewer_dir, glb_rel, bg_hex='#1c2026'):
+    os.makedirs(viewer_dir, exist_ok=True)
+    html_path = os.path.join(viewer_dir, 'three_glb_viewer.html')
+    html = f"""<!doctype html>
+<html><head><meta charset="utf-8"><style>html,body,canvas{{margin:0;width:100%;height:100%;overflow:hidden;background:{bg_hex};}}</style>
+<script type="importmap">{{"imports":{{"three":"/_studio/three/build/three.module.js","three/addons/":"/_studio/three/examples/jsm/"}}}}</script>
+</head><body><canvas id="c"></canvas><script type="module">
+import * as THREE from 'three';
+import {{ GLTFLoader }} from 'three/addons/loaders/GLTFLoader.js';
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({{ canvas, antialias: true, preserveDrawingBuffer: true }});
+renderer.setSize(window.innerWidth, window.innerHeight, false);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color({json.dumps(bg_hex)});
+scene.add(new THREE.HemisphereLight(0xf2f6ff, 0x3b4048, 1.0));
+const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(6, 10, 8); scene.add(sun);
+const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.05, 5000);
+const box = new THREE.Box3();
+const center = new THREE.Vector3();
+let radius = 2.0;
+const loader = new GLTFLoader();
+loader.load({json.dumps('/' + glb_rel.lstrip('/'))}, (gltf) => {{
+  scene.add(gltf.scene);
+  box.setFromObject(gltf.scene);
+  if (!box.isEmpty()) {{
+    box.getCenter(center);
+    const sz = box.getSize(new THREE.Vector3());
+    radius = Math.max(0.5, sz.length() * 0.65);
+  }}
+  window.renderAt = (t = 0) => {{
+    const ang = Number(t) * Math.PI * 2;
+    const dist = radius * 2.1;
+    camera.position.set(center.x + Math.cos(ang) * dist, center.y + radius * 0.65, center.z + Math.sin(ang) * dist);
+    camera.lookAt(center);
+    renderer.render(scene, camera);
+  }};
+  window.renderAt(0);
+  window.__STUDIO_GLB_READY = true;
+}}, undefined, (err) => {{ window.__STUDIO_GLB_ERR = String(err); }});
+</script></body></html>"""
+    with open(html_path, 'w', encoding='utf-8') as f:
+        f.write(html)
+    return html_path
+
+
+def _summarize_tkit_report(report_path):
+    try:
+        raw = json.loads(open(report_path, encoding='utf-8').read())
+    except Exception:
+        return None
+    keep = ('verdict', 'edge_f1_4px', 'mae_rgb', 'delta_sat_pct', 'floating_count', 'anchor_errors', 'gates', 'summary')
+    compact = {k: raw[k] for k in keep if k in raw}
+    return compact if compact else raw
+
+
+def t_three(a):
+    """Run Three.js reconstruction/inspection via tkit (RTX GPU + BVH gates) or built-in Three.js GLB/HTML preview."""
+    script = a.get('script')
+    glb = a.get('glb')
+    html = a.get('html')
+    if sum(bool(x) for x in (script, glb, html)) != 1:
+        raise ToolError('specify exactly one of: script (tkit build.mjs), glb (.glb/.gltf preview), or html (Three.js page)')
+
+    if html:
+        web_args = {'path': html, 'look': a.get('look', True), 'size': a.get('size'), 'wait_for': a.get('wait_for'), 'js': a.get('js')}
+        blocks, meta = t_web(web_args)
+        last_web = os.path.join(EVDIR, 'last_web_look.png')
+        last_three = os.path.join(EVDIR, 'last_three_look.png')
+        if os.path.exists(last_web):
+            shutil.copy2(last_web, last_three)
+            rel_three = os.path.relpath(last_three, WS) if last_three.startswith(WS + os.sep) else last_three
+            blocks.insert(1, text(json.dumps({'last_three_look': rel_three})))
+        return blocks, meta
+
+    if glb:
+        glb_abs = wpath(glb)
+        glb_rel = os.path.relpath(glb_abs, WS).replace(os.sep, '/')
+        viewer_dir = os.path.join(WS, '.studio', 'three_viewer')
+        html_abs = _write_glb_viewer_html(viewer_dir, glb_rel, a.get('background') or '#1c2026')
+        html_rel = os.path.relpath(html_abs, WS).replace(os.sep, '/')
+        angles = a.get('orbitAngles') or [0.0, 0.25, 0.5, 0.75]
+        times = [float(x) for x in angles]
+        blocks, meta = t_web({
+            'path': html_rel,
+            'size': a.get('size') or [640, 480],
+            'wait_for': 'window.__STUDIO_GLB_READY === true || Boolean(window.__STUDIO_GLB_ERR)',
+            'js': 'window.__STUDIO_GLB_ERR || "ok"',
+            'look': {'times': times},
+        })
+        last_web = os.path.join(EVDIR, 'last_web_look.png')
+        last_three = os.path.join(EVDIR, 'last_three_look.png')
+        if os.path.exists(last_web):
+            shutil.copy2(last_web, last_three)
+            rel_three = os.path.relpath(last_three, WS) if last_three.startswith(WS + os.sep) else last_three
+            blocks.insert(1, text(json.dumps({'last_three_look': rel_three, 'glb': glb_rel})))
+        return blocks, meta
+
+    # tkit mode (ThreeKnife Z-up metric Three.js + BVH spatial gates + RTX GPU daemon)
+    tkit_bin = E.get('STUDIO_TKIT') or shutil.which('tkit')
+    if not tkit_bin:
+        raise ToolError('tkit binary not found on PATH (set STUDIO_TKIT or use html/glb mode instead)')
+    script_abs = wpath(script)
+    cam = a.get('cam')
+    if not cam:
+        raise ToolError('cam (camera.json workspace path) is required when running a tkit build.mjs script')
+    cam_abs = wpath(cam)
+    out_dir = wpath(a.get('outDir') or '.studio/tkit_out', must_exist=False)
+    os.makedirs(out_dir, exist_ok=True)
+    cmd = [tkit_bin, 'check', script_abs, '--cam', cam_abs, '-o', out_dir]
+    if a.get('camId'):
+        cmd.extend(['--cam-id', str(a['camId'])])
+    if a.get('ref'):
+        cmd.extend(['--ref', wpath(a['ref'])])
+    if a.get('pathtrace') is not None:
+        cmd.extend(['--pathtrace', str(int(a['pathtrace']))])
+    proc = subprocess.run(cmd, cwd=WS, capture_output=True, text=True, timeout=int(ENGINE_TIMEOUT_S))
+    report_path = os.path.join(out_dir, 'check_report.json')
+    render_path = os.path.join(out_dir, 'render.png')
+    board_path = os.path.join(out_dir, 'board.jpg')
+    last_three = os.path.join(EVDIR, 'last_three_look.png')
+    if os.path.isfile(render_path):
+        shutil.copy2(render_path, last_three)
+    summary = _summarize_tkit_report(report_path)
+    rel_three = os.path.relpath(last_three, WS) if last_three.startswith(WS + os.sep) else last_three
+    payload = {
+        'ok': proc.returncode == 0,
+        'returncode': proc.returncode,
+        'out_dir': os.path.relpath(out_dir, WS) if out_dir.startswith(WS + os.sep) else out_dir,
+        'last_three_look': rel_three if os.path.isfile(last_three) else None,
+        'report': summary,
+        'stdout_tail': (proc.stdout or '').strip()[-2000:],
+        'stderr_tail': (proc.stderr or '').strip()[-1000:],
+    }
+    blocks = [text(json.dumps(payload, ensure_ascii=False, indent=2))]
+    view = a.get('view') or 'board'
+    shown_paths = []
+    if view in ('board', 'both') and os.path.isfile(board_path):
+        shown_paths.append(('board', board_path, 'image/jpeg'))
+    if view in ('render', 'both') and os.path.isfile(render_path):
+        shown_paths.append(('render', render_path, 'image/png'))
+    if not shown_paths and os.path.isfile(render_path):
+        shown_paths.append(('render', render_path, 'image/png'))
+    for label, p, mime in shown_paths:
+        with open(p, 'rb') as f:
+            raw = f.read()
+        blocks.append(text(f'{label}: {os.path.relpath(p, WS) if p.startswith(WS + os.sep) else p}'))
+        blocks.append(types.ImageContent(type='image', mimeType=mime, data=base64.b64encode(raw).decode()))
+    if proc.returncode != 0 and summary is None:
+        raise ToolError((proc.stderr or proc.stdout or f'tkit exited {proc.returncode}').strip()[-1500:])
+    return blocks, {'ok': True, 'tkit_rc': proc.returncode, 'verdict': (summary or {}).get('verdict')}
+
+
 DISPATCH = {'blender': t_blender, 'web': t_web, 'mujoco': t_mujoco}
 if VISUAL_MODE:
     DISPATCH['magnify'] = t_magnify
+    DISPATCH['three'] = t_three
 assert set(DISPATCH) == set(TOOLS), 'dispatch table must equal the schema tools'
 server = Server(SCHEMA.get('server', 'sol-studio'), version=VERSION)
 SEQ = {'n': 0}

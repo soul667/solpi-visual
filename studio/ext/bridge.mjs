@@ -13,7 +13,8 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const RELEASE = resolve(HERE, "..");
 const VERSION = readFileSync(join(RELEASE, "VERSION"), "utf8").trim();
 
-export function createBridge({ schemaFile, command, workflow = false, profile }) {
+export function createBridge({ schemaFile, command, workflow = false, profile, excludeTools = [] }) {
+  const excluded = new Set(excludeTools);
   const SCHEMA_FILE = resolve(RELEASE, schemaFile);
   const SERVER_FILE = command ? resolve(command) : join(RELEASE, "bin", "solstudio");
   const root = E.STUDIO_NATIVE_DIR ? join(E.STUDIO_NATIVE_DIR, "studio") : join(process.cwd(), ".studio");
@@ -183,6 +184,7 @@ export function createBridge({ schemaFile, command, workflow = false, profile })
       catch (e) { log({ event: "stack_teardown_error", error: String(e).slice(0, 300) }); }
     });
     for (const tool of schema.tools) {
+      if (excluded.has(tool.name)) continue;
       pi.registerTool({
         name: tool.name,
         label: tool.name,

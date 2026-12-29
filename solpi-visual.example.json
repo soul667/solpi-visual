@@ -4,7 +4,7 @@
   "magnify": true,
   "awaitRender": true,
   "studio": true,
-  "studioProfile": "core",
+  "studioProfile": "visual",
   "visualPrescreen": false,
   "defaultImageFormat": "png",
   "defaultMaxSide": 1024

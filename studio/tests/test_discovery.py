@@ -11,7 +11,7 @@ from client import LAUNCH, ROOT, session
 
 EXPECTED = {
     "core": "blender web mujoco",
-    "visual": "blender web mujoco magnify",
+    "visual": "blender web mujoco magnify three",
     "w01": "chain_start blender look",
     "w02": "chain_start qgis map look",
     "w03": "chain_start cad mujoco look",

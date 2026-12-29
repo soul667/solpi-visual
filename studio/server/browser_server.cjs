@@ -14,6 +14,10 @@ const readline = require("node:readline");
 
 const root = fs.realpathSync(path.resolve(process.argv[2]));
 const shotDir = process.argv[3];
+const studioThreeDir = (() => {
+  const p = path.resolve(__dirname, "..", "node_modules", "three");
+  try { return fs.statSync(p).isDirectory() ? fs.realpathSync(p) : null; } catch { return null; }
+})();
 const TYPES = { ".html": "text/html", ".htm": "text/html", ".js": "text/javascript", ".mjs": "text/javascript",
   ".cjs": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png", ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg", ".webp": "image/webp", ".glb": "model/gltf-binary", ".gltf": "model/gltf+json", ".bin": "application/octet-stream",
@@ -24,6 +28,15 @@ function inside(real, base) { return real === base || real.startsWith(base + pat
 
 function resolveUrl(u) {
   const p = decodeURIComponent(new URL(u, "http://x").pathname);
+  if (studioThreeDir && p.startsWith("/_studio/three/")) {
+    const sub = p.slice("/_studio/three/".length);
+    const f = path.resolve(studioThreeDir, sub);
+    try {
+      const real = fs.realpathSync(f);
+      if (inside(real, studioThreeDir) && fs.statSync(real).isFile()) return real;
+    } catch {}
+    return null;
+  }
   const base = root;
   const f = path.resolve(base, p.slice(1));
   let real;
@@ -65,7 +78,11 @@ const server = http.createServer((req, res) => {
 (async () => {
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const base = `http://127.0.0.1:${server.address().port}`;
-  const launch = { headless: true, args: ["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist",
+  const useGpu = process.env.STUDIO_WEBGL_GPU === "1";
+  const glArgs = useGpu
+    ? ["--ignore-gpu-blocklist"]
+    : ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"];
+  const launch = { headless: true, args: ["--no-sandbox", ...glArgs,
     "--disable-background-networking", "--disable-component-update", "--disable-domain-reliability", "--no-first-run"] };
   launch.executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || process.env.CORPUS_CHROMIUM || undefined;
   if (!launch.executablePath) {

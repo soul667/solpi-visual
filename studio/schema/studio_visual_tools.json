@@ -303,6 +303,139 @@
     ],
     "additionalProperties": false
    }
+  },
+  {
+   "name": "three",
+   "description": "Run Three.js 3D modeling, spatial gate checks, and visual previews in one call. Supports three modes (pass exactly one of `script`, `glb`, or `html`): (1) `script` + `cam`: runs `tkit check` (ThreeKnife Z-up metric Three.js + BVH grounding/datum gates + warm RTX GPU render daemon) and returns `check_report.json` summary + 2x2 `board.jpg` or `render.png`; (2) `glb`: opens any `.glb`/`.gltf` in a built-in offline Three.js 0.180 orbit viewer via resident Chromium and returns a multi-angle sheet; (3) `html`: opens a workspace Three.js HTML page (offline Three.js modules are served at `/_studio/three/build/three.module.js` and `/_studio/three/examples/jsm/`). Always saves `.studio/last_three_look.png` so you can immediately inspect local details with `magnify` (`side_by_side` or `diff_heatmap`).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "script": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Workspace path to a ThreeKnife `build.mjs` script (requires `cam`)."
+     },
+     "cam": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Workspace path to `camera.json` for `tkit check`."
+     },
+     "camId": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Optional camera ID (`--cam-id`, e.g. 'L1')."
+     },
+     "ref": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Optional workspace path to reference photo for `tkit check --ref`."
+     },
+     "outDir": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Optional workspace output directory for `tkit check` (default `.studio/tkit_out`)."
+     },
+     "pathtrace": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 0,
+      "maximum": 512,
+      "description": "Optional path-tracing sample count for `tkit check --pathtrace` (0 = real-time WebGL2)."
+     },
+     "view": {
+      "type": "string",
+      "enum": [
+       "board",
+       "render",
+       "both"
+      ],
+      "description": "Which `tkit check` output image(s) to return (default 'board')."
+     },
+     "glb": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Workspace path to a `.glb`/`.gltf` asset to preview with the built-in offline Three.js orbit viewer."
+     },
+     "orbitAngles": {
+      "type": [
+       "array",
+       "null"
+      ],
+      "items": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 1
+      },
+      "minItems": 1,
+      "maxItems": 8,
+      "description": "Normalized orbit angles in [0, 1] for `glb` preview (default [0, 0.25, 0.5, 0.75])."
+     },
+     "background": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Background hex colour for `glb` viewer (default '#1c2026')."
+     },
+     "html": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Workspace path to a custom Three.js `.html` page served via resident Chromium (with `/_studio/three/` offline modules)."
+     },
+     "look": {
+      "type": [
+       "boolean",
+       "object"
+      ],
+      "description": "Look options when using `html` mode (`true`, `false`, or `{\"times\": [...], \"camera\": \"...\", \"crop\": [x,y,w,h]}`)."
+     },
+     "size": {
+      "type": [
+       "array",
+       "null"
+      ],
+      "items": {
+       "type": "integer",
+       "minimum": 16,
+       "maximum": 1920
+      },
+      "minItems": 2,
+      "maxItems": 2,
+      "description": "[width, height] viewport size for `glb`/`html` modes."
+     },
+     "wait_for": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Optional JS readiness expression for `html` mode."
+     },
+     "js": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Optional JS expression evaluated before capture in `html` mode."
+     }
+    },
+    "additionalProperties": false
+   }
   }
  ]
 }
