@@ -1,0 +1,9 @@
+{
+  "version": 2,
+  "localEditScope": true,
+  "magnify": true,
+  "awaitRender": true,
+  "visualPrescreen": false,
+  "defaultImageFormat": "png",
+  "defaultMaxSide": 1024
+}
